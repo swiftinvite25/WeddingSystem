@@ -67,7 +67,8 @@ def _sig_ok(qr_code_id, sig) -> bool:
 
 def card_status(guest, event):
     """-> (cleared, reason, base). A card is released when the pledge is fully paid OR the minimum for the
-    card type is reached (or the organiser overrides). With the gate OFF everybody is cleared (old behaviour)."""
+    card type is reached (or the organiser overrides). With the gate OFF everybody is cleared (old behaviour).
+    With 'completed pledges only' ON the minimums are ignored: only a fully paid pledge (or override) releases."""
     if not event or not getattr(event, "contrib_gate", False):
         return True, "gate off", 0
     ct = (getattr(guest, "card_type", None) or "single").lower()
@@ -77,6 +78,8 @@ def card_status(guest, event):
     pledge, paid = int(getattr(guest, "pledge_amount", 0) or 0), int(getattr(guest, "paid_amount", 0) or 0)
     if pledge > 0 and paid >= pledge:
         return True, "pledge completed", base
+    if getattr(event, "gate_completed_only", False):
+        return False, "pledge not completed", base
     if base > 0 and paid >= base:
         return True, "minimum reached", base
     return False, "waiting", base
@@ -947,35 +950,6 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
         except Exception:
             return 0
 
-    @app.route("/pledges")
-    @admin_required
-    def pledges_page():
-        with get_db_session() as db:
-            ev = get_active_event(db)
-            gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
-            rows = [dict(id=g.id, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "",
-                         ctype=(g.card_type or "single").lower(), pledge=g.pledge_amount or 0, paid=g.paid_amount or 0,
-                         override=bool(getattr(g, "card_override", False)), sent=bool(g.whatsapp_sent or g.at_sms_sent)) for g in gs]
-            cfg = dict(gate=bool(getattr(ev, "contrib_gate", False)), single=getattr(ev, "min_single", 0) or 0,
-                       double=getattr(ev, "min_double", 0) or 0, group=getattr(ev, "min_group", 0) or 0,
-                       gate_scan=bool(getattr(ev, "gate_scan", False)))
-            name = ev.name if ev else "No Event"
-        return render_template("pledges.html", rows=rows, cfg=cfg, event_name=name)
-
-    @app.route("/pledges/settings", methods=["POST"])
-    @admin_required
-    def pledges_settings():
-        with get_db_session() as db:
-            ev = get_active_event(db)
-            if ev:
-                ev.min_single = _num(request.form.get("min_single"))
-                ev.min_double = _num(request.form.get("min_double"))
-                ev.min_group = _num(request.form.get("min_group"))
-                ev.contrib_gate = "contrib_gate" in request.form
-                ev.gate_scan = "gate_scan" in request.form
-                db.commit()
-                flash("Contribution rules saved.", "success")
-        return redirect(url_for("pledges_page"))
 
     @app.route("/pledges/override/<int:gid>", methods=["POST"])
     @admin_required
@@ -1030,6 +1004,122 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             db.commit()
         flash(f"Imported: {done} updated, {missed} phone numbers not found in this event.", "success")
         return redirect(url_for("pledges_page"))
+
+
+    @app.route("/pledges")
+    @admin_required
+    def pledges_page():
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
+            rows = [dict(id=g.id, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "",
+                         ctype=(g.card_type or "single").lower(), pledge=g.pledge_amount or 0, paid=g.paid_amount or 0,
+                         override=bool(getattr(g, "card_override", False)), sent=bool(g.whatsapp_sent or g.at_sms_sent)) for g in gs]
+            cfg = dict(gate=bool(getattr(ev, "contrib_gate", False)), single=getattr(ev, "min_single", 0) or 0,
+                       double=getattr(ev, "min_double", 0) or 0, group=getattr(ev, "min_group", 0) or 0,
+                       gate_scan=bool(getattr(ev, "gate_scan", False)),
+                       completed_only=bool(getattr(ev, "gate_completed_only", False)))
+            name = ev.name if ev else "No Event"
+        return render_template("pledges.html", rows=rows, cfg=cfg, event_name=name)
+
+    @app.route("/pledges/settings", methods=["POST"])
+    @admin_required
+    def pledges_settings():
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            if ev:
+                ev.min_single = _num(request.form.get("min_single"))
+                ev.min_double = _num(request.form.get("min_double"))
+                ev.min_group = _num(request.form.get("min_group"))
+                ev.contrib_gate = "contrib_gate" in request.form
+                ev.gate_scan = "gate_scan" in request.form
+                ev.gate_completed_only = "gate_completed_only" in request.form
+                db.commit()
+                flash("Contribution rules saved.", "success")
+        return redirect(url_for("pledges_page"))
+
+    # ── Template helper: card release status for the active event ────────
+    @app.context_processor
+    def inject_contrib():
+        if not session.get("logged_in"):
+            return {}
+        try:
+            with get_db_session() as db:
+                ev = get_active_event(db)
+                cfg = types.SimpleNamespace(contrib_gate=bool(getattr(ev, "contrib_gate", False)),
+                                            gate_completed_only=bool(getattr(ev, "gate_completed_only", False)),
+                                            min_single=getattr(ev, "min_single", 0) or 0,
+                                            min_double=getattr(ev, "min_double", 0) or 0,
+                                            min_group=getattr(ev, "min_group", 0) or 0) if ev else None
+        except Exception:
+            return {}
+        return {"contrib_gate": bool(cfg and cfg.contrib_gate), "card_state": (lambda g: card_status(g, cfg))}
+
+    # ── List of guests whose pledge is fully paid, with phone numbers ────
+    def _plain_phone(p):
+        d = _re.sub(r"\D", "", p or "")
+        if d.startswith("255") and len(d) == 12:
+            d = "0" + d[3:]
+        return d
+
+    @app.route("/pledges/completed.<fmt>")
+    @admin_required
+    def completed_list(fmt):
+        if fmt not in ("xlsx", "csv"):
+            return "Not found", 404
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            ev_name = (ev.weds_names or ev.name) if ev else "Event"
+            slug = getattr(ev, "slug", "event")
+            rows = []
+            for g in db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all():
+                pl, pd = int(g.pledge_amount or 0), int(g.paid_amount or 0)
+                if pl > 0 and pd >= pl:
+                    rows.append([str(g.visual_id or 0).zfill(4), g.name or "", _plain_phone(g.phone),
+                                 (g.card_type or "single").title(), pl, pd,
+                                 "Yes" if (g.whatsapp_sent or g.at_sms_sent) else "No"])
+        heads = ["Card no.", "Name", "Phone", "Card type", "Pledge (TSh)", "Paid (TSh)", "Card sent"]
+        fname = f"Completed_Pledges_{slug}_{now_eat().strftime('%Y%m%d')}.{fmt}"
+        disp = {"Content-Disposition": f"attachment; filename={fname}"}
+        if fmt == "csv":
+            buf = StringIO()
+            w = csv.writer(buf)
+            w.writerow(heads)
+            w.writerows(rows)
+            return app.response_class("\ufeff" + buf.getvalue(), mimetype="text/csv", headers=disp)
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Completed pledges"
+        ws["A1"] = f"Completed pledges - {ev_name}"
+        ws["A1"].font = Font(size=14, bold=True, color="185A3F")
+        ws["A2"] = f"{len(rows)} guests - generated {now_eat().strftime('%d %B %Y, %H:%M')}"
+        ws["A2"].font = Font(size=9, color="6B7280")
+        for c, h in enumerate(heads, 1):
+            cell = ws.cell(row=4, column=c, value=h)
+            cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", start_color="185A3F")
+            cell.alignment = Alignment(horizontal="center")
+        for i, r in enumerate(rows, 5):
+            for c, v in enumerate(r, 1):
+                cell = ws.cell(row=i, column=c, value=v)
+                if c == 3:
+                    cell.number_format = "@"          # keep the leading 0 of the phone number
+                if c in (5, 6):
+                    cell.number_format = "#,##0"
+        t = len(rows) + 5
+        ws.cell(row=t, column=2, value="TOTAL").font = Font(bold=True)
+        for c, idx in ((5, 4), (6, 5)):
+            cell = ws.cell(row=t, column=c, value=sum(r[idx] for r in rows))
+            cell.number_format, cell.font = "#,##0", Font(bold=True)
+        ws.freeze_panes = "A5"
+        for c, w in enumerate([10, 32, 16, 12, 16, 16, 11], 1):
+            ws.column_dimensions[chr(64 + c)].width = w
+        out = BytesIO()
+        wb.save(out)
+        return app.response_class(out.getvalue(), headers=disp,
+                                  mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
 
     # ── Black, White & Gold public site: /w/<slug> ──────────────────────
     def _render_wedding(ev):
@@ -1108,22 +1198,6 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             name = ev.name if ev else "No Event"
             on = bool(ev and getattr(ev, "site_enabled", False))
         return render_template("guest_links.html", rows=rows, event_name=name, site_on=on)
-
-    # ── Template helper: card release status for the active event ────────
-    @app.context_processor
-    def inject_contrib():
-        if not session.get("logged_in"):
-            return {}
-        try:
-            with get_db_session() as db:
-                ev = get_active_event(db)
-                cfg = types.SimpleNamespace(contrib_gate=bool(getattr(ev, "contrib_gate", False)),
-                                            min_single=getattr(ev, "min_single", 0) or 0,
-                                            min_double=getattr(ev, "min_double", 0) or 0,
-                                            min_group=getattr(ev, "min_group", 0) or 0) if ev else None
-        except Exception:
-            return {}
-        return {"contrib_gate": bool(cfg and cfg.contrib_gate), "card_state": (lambda g: card_status(g, cfg))}
 
     # ── Report, billing and client PDF ──────────────────────────────────
     def _report_inputs():
@@ -1330,6 +1404,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             ev = get_active_event(db)
             gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
             gate = bool(getattr(ev, "contrib_gate", False))
+            only_full = bool(getattr(ev, "gate_completed_only", False))
             mins = (getattr(ev, "min_single", 0) or 0, getattr(ev, "min_double", 0) or 0, getattr(ev, "min_group", 0) or 0)
             ev_name = (ev.weds_names or ev.name) if ev else "Event"
             slug = getattr(ev, "slug", "event")
@@ -1388,7 +1463,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                 ("Collected", f"{(total_d / total_p * 100):.1f}%" if total_p else "-"), ("", ""),
                 ("Pledges completed", count("Completed")), ("Partly paid", count("Partial")), ("Not paid", count("Not paid")), ("No pledge", count("No pledge")), ("", "")]
         if gate:
-            rows += [("Card rule", f"ON - minimum Single {mins[0]:,} / Double {mins[1]:,} / Group {mins[2]:,}"),
+            rows += [("Card rule", "ON - completed pledges only" if only_full else f"ON - minimum Single {mins[0]:,} / Double {mins[1]:,} / Group {mins[2]:,}"),
                      ("Cards released", sum(1 for r in data if r["card"].startswith("Released"))), ("Cards waiting", sum(1 for r in data if r["card"] == "Waiting")), ("", "")]
         rows.append(("By card type", ""))
         for i, (k, v) in enumerate(rows, 1):

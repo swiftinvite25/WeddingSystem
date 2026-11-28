@@ -1848,18 +1848,20 @@ def _send_to_guest(guest, db, send_wa=True, send_sms=True, event=None):
     sms_status = "skipped"
     messages = []
 
-    # ── Check whether the invitation card is released ───────────────
+        # ── Check whether the invitation card is released ───────────────
     _ok, _why, _base = card_status(guest, event)
 
     if not _ok:
+        if _why == "pledge not completed":
+            _msg = "Card not released: the pledge is not fully paid yet."
+        else:
+            _msg = (f"Card not released: pledge not completed and "
+                    f"the minimum of TSh {_base:,} is not reached yet.")
         return {
             "wa": "skipped",
             "sms": "skipped",
             "overall": "failed",
-            "message": (
-                f"Card not released: pledge not completed and "
-                f"the minimum of TSh {_base:,} is not reached yet."
-            )
+            "message": _msg
         }
 
     phone = to_whatsapp_number(guest.phone)

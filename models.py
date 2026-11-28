@@ -68,6 +68,7 @@ def _run_migrations(engine):
             ("min_group",         "INTEGER DEFAULT 0"),
             ("contrib_gate",      "BOOLEAN DEFAULT FALSE"),
             ("gate_scan",         "BOOLEAN DEFAULT FALSE"),
+            ("gate_completed_only", "BOOLEAN DEFAULT FALSE"),
             ("price_single",      "INTEGER DEFAULT 0"),
             ("price_double",      "INTEGER DEFAULT 0"),
             ("statement_note",    "TEXT"),
@@ -176,6 +177,7 @@ class Event(Base):
     min_group    = Column(Integer, default=0)
     contrib_gate = Column(Boolean, default=False)   # only send cards to guests who qualify
     gate_scan    = Column(Boolean, default=False)   # also refuse check-in for guests who do not qualify
+    gate_completed_only = Column(Boolean, default=False)  # release cards ONLY when the pledge is fully paid (ignore minimums)
 
     # Billing rates (TSh per card) used by the client report
     price_single = Column(Integer, default=0)
