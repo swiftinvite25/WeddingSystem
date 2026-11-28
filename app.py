@@ -1217,6 +1217,9 @@ def download_excel():
         guests = db.query(Guest).filter_by(event_id=eid).all()
 
     def ct(g): return (g.card_type or "").strip().lower()
+    def pledge_done(g):
+        pl = int(g.pledge_amount or 0)
+        return pl > 0 and int(g.paid_amount or 0) >= pl
     total_cards          = len(guests)
     single_cards         = sum(1 for g in guests if ct(g) == "single")
     double_cards         = sum(1 for g in guests if ct(g) == "double")
@@ -1225,6 +1228,9 @@ def download_excel():
     people_in            = sum(g.checked_in_count or 0 for g in guests)
     people_not_in        = total_people - people_in
     cards_with_any_entry = sum(1 for g in guests if (g.checked_in_count or 0) >= 1)
+    has_pledges          = any(int(g.pledge_amount or 0) > 0 for g in guests)
+    done_count           = sum(1 for g in guests if pledge_done(g))
+    done_sent            = sum(1 for g in guests if pledge_done(g) and (g.whatsapp_sent or g.at_sms_sent))
 
     wb = Workbook()
     ws = wb.active
@@ -1232,7 +1238,7 @@ def download_excel():
     ws["A1"]      = "Guest Summary Report"
     ws["A1"].font = Font(size=14, bold=True)
 
-    for row_num, (label, value) in enumerate([
+    summary = [
         ("Total Cards (Invitations)",  total_cards),
         ("Total People (Capacity)",    total_people),
         ("─── Card Breakdown ───",     ""),
@@ -1244,13 +1250,21 @@ def download_excel():
         ("People Not Yet In",          people_not_in),
         ("Cards With Any Entry",       cards_with_any_entry),
         ("Cards Not Yet Scanned",      total_cards - cards_with_any_entry),
-    ], start=3):
+    ]
+    if has_pledges:
+        summary += [
+            ("─── Pledges ───",           ""),
+            ("Pledges Fully Paid",        done_count),
+            ("Fully Paid - Card Sent",    done_sent),
+            ("Fully Paid - Card Not Sent", done_count - done_sent),
+        ]
+    for row_num, (label, value) in enumerate(summary, start=3):
         ws[f"A{row_num}"] = label; ws[f"B{row_num}"] = value
         ws[f"A{row_num}"].font = Font(bold=True if "───" not in label else False)
 
-    table_start = 11
+    table_start = 3 + len(summary) + 1          # table starts below the summary (it used to overlap it)
     headers = ["ID", "Name", "Phone", "QR Code ID", "Check-ins", "Entry Time",
-               "Visual ID", "Card Type", "Group Size", "WhatsApp", "RSVP", "AT SMS Sent"]
+               "Visual ID", "Card Type", "Group Size", "WhatsApp", "RSVP", "AT SMS Sent", "Pledge Completed"]
     for col, h in enumerate(headers, 1):
         ws.cell(row=table_start, column=col, value=h).font = Font(bold=True)
 
@@ -1263,6 +1277,7 @@ def download_excel():
         ws.cell(i,10,"Yes" if g.has_whatsapp else ("No" if g.has_whatsapp is False else "Unknown"))
         ws.cell(i,11,g.rsvp_status or "—")
         ws.cell(i,12,"Yes" if g.at_sms_sent else "No")
+        ws.cell(i,13,"Yes" if pledge_done(g) else ("No" if int(g.pledge_amount or 0) > 0 else "—"))
 
     fdr = table_start + 1; ldr = table_start + len(guests)
     if ldr >= fdr:
@@ -2119,8 +2134,9 @@ def _send_to_guest(guest, db, send_wa=True, send_sms=True, event=None):
 @app.route('/pending_guest_ids', methods=['GET'])
 @login_required
 def pending_guest_ids():
-    resend  = request.args.get('resend', 'false').lower() == 'true'
-    channel = request.args.get('channel', 'both')  # 'wa', 'sms', or 'both'
+    resend    = request.args.get('resend', 'false').lower() == 'true'
+    channel   = request.args.get('channel', 'both')  # 'wa', 'sms', or 'both'
+    completed = request.args.get('completed', 'false').lower() == 'true'   # only fully paid pledges
     with get_db_session() as db:
         ev  = get_active_event(db)
         eid = ev.id if ev else None
@@ -2135,8 +2151,14 @@ def pending_guest_ids():
                     ((Guest.whatsapp_sent == False) | (Guest.whatsapp_sent == None)),
                     ((Guest.at_sms_sent   == False) | (Guest.at_sms_sent   == None))
                 )
+
+        def _pledge_done(g):
+            pl = int(g.pledge_amount or 0)
+            return pl > 0 and int(g.paid_amount or 0) >= pl
+
         ids = [g.id for g in q.order_by(Guest.visual_id).all()
                if card_cleared(g, ev)
+               and (not completed or _pledge_done(g))
                and (channel != 'sms' or sms_allowed(to_whatsapp_number(g.phone)))]
     return jsonify(guest_ids=ids, total=len(ids))
 

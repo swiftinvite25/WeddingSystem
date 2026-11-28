@@ -3,6 +3,8 @@
 {% block content %}
 {% set ns = namespace(waiting=0) %}
 {% if contrib_gate %}{% for g in guests %}{% if not card_state(g)[0] %}{% set ns.waiting = ns.waiting + 1 %}{% endif %}{% endfor %}{% endif %}
+{% set dn = namespace(all=0, todo=0) %}
+{% for g in guests %}{% if (g.pledge_amount or 0) > 0 and (g.paid_amount or 0) >= (g.pledge_amount or 0) %}{% set dn.all = dn.all + 1 %}{% if not g.whatsapp_sent and not g.at_sms_sent %}{% set dn.todo = dn.todo + 1 %}{% endif %}{% endif %}{% endfor %}
 <style>
 .sc .st{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:.65rem .4rem;text-align:center;height:100%}.sc .st b{display:block;font-size:1.35rem;line-height:1.1}.sc .st span{font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:#6b7280}
 .sc .chips{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.3rem;margin-bottom:.6rem;scrollbar-width:none}.sc .chips::-webkit-scrollbar{display:none}.sc .chips .btn{white-space:nowrap;flex:none}
@@ -29,6 +31,12 @@
   {% if ns.waiting %}⏳ <b>{{ ns.waiting }}</b> guest(s) have not reached the minimum contribution and are <b>skipped</b>. <a href="{{ url_for('pledges_page') }}" class="alert-link">Open Michango</a>{% else %}✅ Every guest has qualified for a card.{% endif %}</div>{% endif %}
 
 <div class="card mb-3"><div class="card-body">
+  <div class="small fw-semibold mb-1">Send to</div>
+  <div class="btn-group w-100" role="group">
+    <input type="radio" class="btn-check" name="scope" id="sc_all" value="all" checked onchange="scopeChanged()"><label class="btn btn-outline-dark" for="sc_all">Everyone who qualifies</label>
+    <input type="radio" class="btn-check" name="scope" id="sc_done" value="done" onchange="scopeChanged()"><label class="btn btn-outline-success" for="sc_done">✅ Completed pledges only ({{ dn.all }})</label>
+  </div>
+  <div id="scopeHint" class="small text-muted mt-1 mb-2"></div>
   <button class="btn btn-dark w-100 go bulk" onclick="bulkUnified(false)">🚀 Send pending cards (WhatsApp + SMS)</button>
   <div class="row g-2 mt-1"><div class="col-12 col-sm-6"><button class="btn btn-outline-dark w-100 bulk" onclick="bulkUnified(true)">🔄 Resend to all</button></div>
   <div class="col-12 col-sm-6"><a href="{{ url_for('view_all') }}" class="btn btn-outline-secondary w-100">← Back to guests</a></div></div>
@@ -58,6 +66,7 @@
 
 <div class="chips">
   <button class="btn btn-sm btn-outline-secondary active" onclick="filt('all',this)">All</button>
+  <button class="btn btn-sm btn-outline-success" onclick="filt('done',this)">✅ Completed pledges</button>
   <button class="btn btn-sm btn-outline-danger" onclick="filt('wa-failed',this)">WA failed</button>
   <button class="btn btn-sm btn-outline-warning" onclick="filt('wa-pending',this)">WA pending</button>
   <button class="btn btn-sm btn-outline-danger" onclick="filt('sms-failed',this)">SMS failed</button>
@@ -72,7 +81,7 @@
 <thead class="table-light"><tr><th>#</th><th>Name</th><th>Phone</th><th>Card</th>{% if contrib_gate %}<th>Contribution</th>{% endif %}<th>WhatsApp</th><th>SMS</th><th>RSVP</th><th>Thank-you</th><th>Actions</th></tr></thead>
 <tbody>
 {% for guest in guests %}
-<tr id="row-{{ guest.id }}" data-wa="{{ 'sent' if guest.whatsapp_sent else ('failed' if guest.whatsapp_error else 'pending') }}" data-sms="{{ 'sent' if guest.at_sms_sent else ('failed' if guest.at_sms_error else 'pending') }}" data-rsvp="{{ guest.rsvp_status or 'none' }}" data-waiting="{{ 1 if contrib_gate and not card_state(guest)[0] else 0 }}" data-bad="{{ 0 if sms_ok(guest.phone) else 1 }}">
+<tr id="row-{{ guest.id }}" data-wa="{{ 'sent' if guest.whatsapp_sent else ('failed' if guest.whatsapp_error else 'pending') }}" data-sms="{{ 'sent' if guest.at_sms_sent else ('failed' if guest.at_sms_error else 'pending') }}" data-rsvp="{{ guest.rsvp_status or 'none' }}" data-waiting="{{ 1 if contrib_gate and not card_state(guest)[0] else 0 }}" data-done="{{ 1 if (guest.pledge_amount or 0) > 0 and (guest.paid_amount or 0) >= (guest.pledge_amount or 0) else 0 }}" data-bad="{{ 0 if sms_ok(guest.phone) else 1 }}">
   <td data-label="Card no.">{{ (guest.visual_id or 0)|string|zfill(4) }}</td>
   <td class="fw-semibold cell-title">{{ guest.name }}</td>
   <td data-label="Phone">{{ guest.phone }}{% if not sms_ok(guest.phone) %} <span class="badge bg-danger" title="SMS will not be sent">⚠ no SMS</span>{% endif %}</td>
@@ -100,17 +109,19 @@ const B=(c,t,ti)=>`<span class="badge bg-${c}"${ti?` title="${esc(ti)}"`:''}>${t
 const waB=s=>s==='sent'?B('success','Sent ✓'):s==='invalid'?B('warning text-dark','Not on WA'):s==='skipped'?B('light text-muted','Skipped'):B('danger','Failed');
 const smsB=s=>s==='sent'?B('info text-white','Sent ✓'):s==='not_configured'?B('secondary','N/A'):s==='skipped'?B('light text-muted','Skipped'):s==='invalid'?B('warning text-dark','No SMS (not TZ number)'):B('danger','Failed');
 const sending=id=>set(id,B('info','Sending…'));
+const scopeDone=()=>!!($('sc_done')&&$('sc_done').checked);
+function scopeChanged(){$('scopeHint').textContent=scopeDone()?'Only guests whose pledge is fully paid: {{ dn.all }} guest(s), {{ dn.todo }} not sent yet. Thank-you SMS is not affected.':'Everyone whose card is released by your Michango rules.'}
 const steps={
  async both(id,c){sending('wa-status-'+id);sending('sms-status-'+id);const d=await post('/send_unified_one/'+id);set('wa-status-'+id,waB(d.wa));set('sms-status-'+id,smsB(d.sms));
   c.w=(c.w||0)+(d.wa==='sent');c.s=(c.s||0)+(d.sms==='sent');return{ok:d.success!==false,err:d.error||d.message,stop:d.sms==='failed'&&/insufficient/i.test(d.message||'')}},
  async wa(id,c){sending('wa-status-'+id);const d=await post('/send_card_single/'+id);set('wa-status-'+id,d.success?B('success','Sent ✓'):B('danger','Failed',d.message));return{ok:!!d.success,err:d.message}},
  async sms(id,c){sending('sms-status-'+id);const d=await post('/send_at_sms_single/'+id);set('sms-status-'+id,d.success?B('info text-white','Sent ✓'):B('danger','Failed',d.message));return{ok:!!d.success,err:d.message,stop:/insufficient/i.test(d.message||'')}},
  async ty(id,c){sending('ty-status-'+id);const d=await post('/send_thankyou_sms_one/'+id);set('ty-status-'+id,d.success?B('warning text-dark','Sent ✓'):B('danger','Failed',d.error));return{ok:!!d.success,err:d.error,name:d.name,stop:/insufficient/i.test(d.error||'')}}};
-const idsFor=(ch,r)=>ch==='ty'?async()=>(await post('/send_thankyou_sms_bulk',{resend:r})).guest_ids:async()=>(await J(`/pending_guest_ids?resend=${r}&channel=${ch==='both'?'both':ch}`)).guest_ids;
+const idsFor=(ch,r)=>ch==='ty'?async()=>(await post('/send_thankyou_sms_bulk',{resend:r})).guest_ids:async()=>(await J(`/pending_guest_ids?resend=${r}&channel=${ch==='both'?'both':ch}&completed=${scopeDone()}`)).guest_ids;
 const NAMES={both:'Sending cards',wa:'WhatsApp',sms:'SMS',ty:'Thank-you SMS'};
 const busy=on=>document.querySelectorAll('.bulk').forEach(b=>b.disabled=on);
 async function runBulk(kind,resend){
- if(resend&&!confirm(kind==='ty'?'Send the thank-you SMS to ALL guests again?':'Resend to ALL guests? This sends and bills the messages again.'))return;
+ if(resend&&!confirm(kind==='ty'?'Send the thank-you SMS to ALL guests again?':(scopeDone()?'Resend to ALL guests with completed pledges? This sends and bills the messages again.':'Resend to ALL guests? This sends and bills the messages again.')))return;
  busy(true);const p=$('prog'),bar=$('pbar');p.hidden=false;bar.classList.add('progress-bar-animated');bar.style.width='4%';$('plabel').textContent='Loading guest list…';$('pcount').textContent='';$('pres').innerHTML='';p.scrollIntoView({behavior:'smooth',block:'nearest'});
  let ids=[];try{ids=await idsFor(kind,resend)()}catch(e){$('pres').innerHTML=`<div class="alert alert-danger">Could not load the guest list: ${esc(e)}</div>`;busy(false);return}
  if(!ids.length){$('pres').innerHTML='<div class="alert alert-info mb-0">Nobody to send to right now.</div>';bar.style.width='0';busy(false);return}
@@ -125,7 +136,9 @@ async function runBulk(kind,resend){
 const bulkUnified=r=>runBulk('both',r),bulkOne=(k,r)=>runBulk(k,r);
 async function single(kind,id,btn){const t=btn.textContent;btn.disabled=true;btn.textContent='⏳';try{await steps[kind](id,{})}catch(e){}btn.textContent=t;btn.disabled=false}
 function filt(f,btn){document.querySelectorAll('.chips .btn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
- document.querySelectorAll('#guest-table tbody tr[id]').forEach(r=>{const d=r.dataset;r.style.display=({all:1,'wa-failed':d.wa==='failed','wa-pending':d.wa==='pending','sms-failed':d.sms==='failed','sms-pending':d.sms==='pending',attending:d.rsvp==='attending',waiting:d.waiting==='1',invalid:d.bad==='1'})[f]?'':'none'})}
+ document.querySelectorAll('#guest-table tbody tr[id]').forEach(r=>{const d=r.dataset;r.style.display=({all:1,done:d.done==='1','wa-failed':d.wa==='failed','wa-pending':d.wa==='pending','sms-failed':d.sms==='failed','sms-pending':d.sms==='pending',attending:d.rsvp==='attending',waiting:d.waiting==='1',invalid:d.bad==='1'})[f]?'':'none'})}
 fetch('/at_balance').then(r=>r.json()).then(d=>{$('atBal').innerHTML=d.success?'📱 SMS balance: <b>'+esc(d.balance||'?')+'</b>':'📱 SMS balance unavailable'}).catch(()=>{$('atBal').textContent=''});
+if(new URLSearchParams(location.search).get('scope')==='done'&&$('sc_done'))$('sc_done').checked=true;
+scopeChanged();
 </script>
 {% endblock %}

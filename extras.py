@@ -469,6 +469,10 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0):
         lines.append(dict(label="Family / group cards (2 people = 1 double card)", qty=base["family_units"], rate=rd,
                           amount=base["family_units"] * rd))
     entered = [g for g in guests if used(g) >= 1]
+    owed = lambda g: int(getattr(g, "pledge_amount", 0) or 0)
+    got = lambda g: int(getattr(g, "paid_amount", 0) or 0)
+    sent = lambda g: bool(getattr(g, "whatsapp_sent", False) or getattr(g, "at_sms_sent", False))
+    done = [g for g in guests if owed(g) > 0 and got(g) >= owed(g)]      # pledge fully paid
     return dict(
         basis=basis, issued=issued, attended=attended, lines=lines, rates=dict(single=rs, double=rd),
         total_qty=sum(l["qty"] for l in lines), total=sum(l["amount"] for l in lines),
@@ -476,6 +480,9 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0):
         cards_attended=len(entered), no_shows=len(guests) - len(entered),
         rsvp_yes=sum(1 for g in guests if g.rsvp_status == "attending"), rsvp_no=sum(1 for g in guests if g.rsvp_status == "not_attending"),
         pledged=sum(int(getattr(g, "pledge_amount", 0) or 0) for g in guests), paid=sum(int(getattr(g, "paid_amount", 0) or 0) for g in guests),
+        pledge_completed=len(done), completed_sent=sum(1 for g in done if sent(g)),
+        completed_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=_fmt_phone(g.phone, True),
+                             type=ctype(g), sent=sent(g)) for g in done],
         family=fam_rows,
         entered_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", type=ctype(g), size=size(g), used=used(g),
                            time=_hm(g.entry_time)) for g in entered],
@@ -562,11 +569,14 @@ def build_client_pdf(ev, rep, generated, summary_only=False):
         pct = f"{inn / allowed * 100:.1f}%" if allowed else "-"
         story.append(Paragraph("3. People and RSVP", S_H))
         rows = [[Paragraph(h, S_HD) for h in ("Item", "Number")]]
-        for label, val in (("People allowed (all cards)", allowed), ("People who entered (scanned)", inn),
-                           ("People who did not enter", max(allowed - inn, 0)), ("Attendance rate", pct),
-                           ("Cards used (scanned at least once)", rep["cards_attended"]), ("Cards not used", rep["no_shows"]),
-                           ("RSVP confirmed", rep["rsvp_yes"]), ("RSVP declined", rep["rsvp_no"]),
-                           ("No RSVP reply", max(rep["cards"] - rep["rsvp_yes"] - rep["rsvp_no"], 0))):
+        items = [("People allowed (all cards)", allowed), ("People who entered (scanned)", inn),
+                 ("People who did not enter", max(allowed - inn, 0)), ("Attendance rate", pct),
+                 ("Cards used (scanned at least once)", rep["cards_attended"]), ("Cards not used", rep["no_shows"]),
+                 ("RSVP confirmed", rep["rsvp_yes"]), ("RSVP declined", rep["rsvp_no"]),
+                 ("No RSVP reply", max(rep["cards"] - rep["rsvp_yes"] - rep["rsvp_no"], 0))]
+        if rep["pledged"]:
+            items.append(("Pledges fully paid", rep["pledge_completed"]))
+        for label, val in items:
             rows.append([P(label), P(val, S_R)])
         story.append(table(rows, [W * .70, W * .30]))
         story += [Spacer(1, 8), HRFlowable(width="100%", thickness=.4, color=BORDER), Paragraph("Summary prepared by SwiftInvite for the treasurer. It contains numbers only, no guest names.", ps("ft2", fontSize=7.5, textColor=GREY, alignment=TA_CENTER, spaceBefore=4))]
