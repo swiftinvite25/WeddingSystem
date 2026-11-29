@@ -527,7 +527,7 @@ def build_client_pdf(ev, rep, generated, summary_only=False):
 
     name = (getattr(ev, "weds_names", None) or getattr(ev, "name", "") or "Event") if ev else "Event"
     meta = " · ".join(x for x in [getattr(ev, "event_day", None), getattr(ev, "event_date", None), getattr(ev, "event_venue", None)] if x) if ev else ""
-        basis_txt = "cards that attended (scanned at least once)" if rep["basis"] == "attended" else ("all released cards" if rep.get("released_only") else "all cards issued")
+    basis_txt = "cards that attended (scanned at least once)" if rep["basis"] == "attended" else ("all released cards" if rep.get("released_only") else "all cards issued")
     story = [Spacer(1, 4 * mm), Paragraph("Event Summary &amp; Billing" if summary_only else "Event Report &amp; Invoice Summary", S_T), Paragraph(_xesc(name), ps("nm", fontName="Helvetica-Bold", fontSize=12.5, leading=16, textColor=INK, alignment=TA_CENTER, spaceAfter=2)),
              Paragraph(_xesc(meta + ("  ·  " if meta else "") + f"Prepared {generated}"), S_M), HRFlowable(width="100%", thickness=1.5, color=GOLD, spaceAfter=6)]
 
