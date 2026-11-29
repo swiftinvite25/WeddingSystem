@@ -23,9 +23,15 @@
 
   <div class="row g-3 mb-4" id="stats"></div>
 
+  <div id="relNote" class="alert alert-warning d-none mb-4">
+    <b id="relCount"></b> guest(s) have not qualified for a card yet (nothing paid, or below the minimum). They are <b>not counted</b> in the cards, attendance or invoice on this page.
+    <details class="mt-1"><summary class="small">Show who</summary>
+      <div class="table-responsive mt-2"><table class="table table-sm mb-0"><thead><tr><th>#</th><th>Guest</th><th class="text-end">Pledge</th><th class="text-end">Paid</th></tr></thead><tbody id="relList"></tbody></table></div></details>
+  </div>
+
   <div class="card-s mb-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-      <h5>💰 Billing</h5>
+      <div><h5 class="d-inline">💰 Billing</h5> <span class="sub" id="billNote"></span></div>
       <div class="btn-group btn-group-sm" role="group">
         <input type="radio" class="btn-check" name="basis" id="b1" value="issued" checked><label class="btn btn-outline-success" for="b1">All cards issued</label>
         <input type="radio" class="btn-check" name="basis" id="b2" value="attended"><label class="btn btn-outline-success" for="b2">Only cards that attended</label>
@@ -71,11 +77,16 @@ async function load(){const d=await fetch('/report_summary?'+params()).then(r=>r
  if(first){$('rs').value=d.rates.single||'';$('rd').value=d.rates.double||'';first=false}
  const now=new Date().toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
  $('sub').textContent=(d.event.name||'')+' · as of '+now;
- const cards=[[d.cards,'Cards issued',''],[d.people_allowed,'People allowed',''],[d.people_entered,'People entered (scanned)',''],[d.cards_attended,'Cards used',''],[d.no_shows,'Cards not used','r'],
+ const cards=[[d.cards,d.released_only?'Cards released':'Cards issued',''],[d.people_allowed,'People allowed',''],[d.people_entered,'People entered (scanned)',''],[d.cards_attended,'Cards used',''],[d.no_shows,'Cards not used','r'],
   [d.issued.single,'Single cards','g'],[d.issued.double,'Double cards','g'],[d.issued.family+' ('+d.issued.family_people+' ppl)','Family cards','g'],[d.rsvp_yes,'RSVP confirmed','']];
  if(d.pledged>0)cards.push([d.pledge_completed,'Pledges fully paid','']);
  $('stats').innerHTML=cards
   .map(s=>`<div class="col-6 col-md-4 col-lg"><div class="card-s text-center"><div class="num ${s[2]}">${s[0]}</div><div class="lbl">${s[1]}</div></div></div>`).join('');
+ document.querySelector('label[for=b1]').textContent=d.released_only?'All released cards':'All cards issued';
+ $('billNote').textContent=d.released_only?'(released cards only)':'';
+ $('relNote').classList.toggle('d-none',!(d.released_only&&d.not_released>0));
+ $('relCount').textContent=d.not_released;
+ $('relList').innerHTML=(d.waiting_list||[]).map(g=>`<tr><td>${esc(g.vid)}</td><td>${esc(g.name)}</td><td class="text-end">${fmt(g.pledge)}</td><td class="text-end">${fmt(g.paid)}</td></tr>`).join('');
  const set=d.rates.single||d.rates.double;
  $('lines').innerHTML=d.lines.map(l=>`<tr><td>${esc(l.label)}</td><td class="text-end">${fmt(l.qty)}</td><td class="text-end">${l.rate?fmt(l.rate):'—'}</td><td class="text-end">${l.rate?fmt(l.amount):'—'}</td></tr>`).join('')
   +`<tr class="table-light fw-bold"><td>TOTAL</td><td class="text-end">${fmt(d.total_qty)}</td><td></td><td class="text-end">${set?fmt(d.total):'—'}</td></tr>`;

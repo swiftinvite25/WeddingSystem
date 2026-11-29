@@ -443,14 +443,20 @@ def _units(n):
     return max(1, _math.ceil(max(1, int(n or 1)) / 2))
 
 
-def build_report(guests, basis="issued", rate_single=0, rate_double=0):
+def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=None):
     """Single source of truth for the report page, the PDF and the bill.
     basis 'issued'   = bill every card that was issued.
-    basis 'attended' = bill only cards that were scanned at least once (family units from people who entered)."""
+    basis 'attended' = bill only cards that were scanned at least once (family units from people who entered).
+    With the contribution gate ON, only RELEASED cards (guests who qualified) are counted; guests who pledged
+    but have not qualified are left out of cards, attendance and billing (listed in 'waiting_list')."""
     ctype = lambda g: (g.card_type or "single").lower() if (g.card_type or "single").lower() in ("single", "double", "family") else "single"
     size = lambda g: max(1, int(g.group_size or 1))
     used = lambda g: int(g.checked_in_count or 0)
-    guests = list(guests)
+    all_guests = list(guests)
+    released_only = bool(event is not None and getattr(event, "contrib_gate", False))
+    guests = [g for g in all_guests if card_cleared(g, event)] if released_only else all_guests
+    _kept = set(id(g) for g in guests)
+    waiting = [g for g in all_guests if id(g) not in _kept]
     singles = [g for g in guests if ctype(g) == "single"]
     doubles = [g for g in guests if ctype(g) == "double"]
     fams = [g for g in guests if ctype(g) == "family"]
@@ -472,14 +478,16 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0):
     owed = lambda g: int(getattr(g, "pledge_amount", 0) or 0)
     got = lambda g: int(getattr(g, "paid_amount", 0) or 0)
     sent = lambda g: bool(getattr(g, "whatsapp_sent", False) or getattr(g, "at_sms_sent", False))
-    done = [g for g in guests if owed(g) > 0 and got(g) >= owed(g)]      # pledge fully paid
+    done = [g for g in all_guests if owed(g) > 0 and got(g) >= owed(g)]      # pledge fully paid
     return dict(
         basis=basis, issued=issued, attended=attended, lines=lines, rates=dict(single=rs, double=rd),
         total_qty=sum(l["qty"] for l in lines), total=sum(l["amount"] for l in lines),
         cards=len(guests), people_allowed=sum(size(g) for g in guests), people_entered=sum(used(g) for g in guests),
         cards_attended=len(entered), no_shows=len(guests) - len(entered),
         rsvp_yes=sum(1 for g in guests if g.rsvp_status == "attending"), rsvp_no=sum(1 for g in guests if g.rsvp_status == "not_attending"),
-        pledged=sum(int(getattr(g, "pledge_amount", 0) or 0) for g in guests), paid=sum(int(getattr(g, "paid_amount", 0) or 0) for g in guests),
+        pledged=sum(owed(g) for g in all_guests), paid=sum(got(g) for g in all_guests),   # money figures cover everyone
+        released_only=released_only, not_released=len(waiting),
+        waiting_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", pledge=owed(g), paid=got(g)) for g in waiting],
         pledge_completed=len(done), completed_sent=sum(1 for g in done if sent(g)),
         completed_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=_fmt_phone(g.phone, True),
                              type=ctype(g), sent=sent(g)) for g in done],
@@ -488,7 +496,6 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0):
                            time=_hm(g.entry_time)) for g in entered],
         not_entered_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", type=ctype(g), size=size(g),
                                rsvp=g.rsvp_status or "") for g in guests if used(g) == 0])
-
 
 def _tsh(n):
     return f"{int(n or 0):,}"
@@ -520,7 +527,7 @@ def build_client_pdf(ev, rep, generated, summary_only=False):
 
     name = (getattr(ev, "weds_names", None) or getattr(ev, "name", "") or "Event") if ev else "Event"
     meta = " · ".join(x for x in [getattr(ev, "event_day", None), getattr(ev, "event_date", None), getattr(ev, "event_venue", None)] if x) if ev else ""
-    basis_txt = "cards that attended (scanned at least once)" if rep["basis"] == "attended" else "all cards issued"
+        basis_txt = "cards that attended (scanned at least once)" if rep["basis"] == "attended" else ("all released cards" if rep.get("released_only") else "all cards issued")
     story = [Spacer(1, 4 * mm), Paragraph("Event Summary &amp; Billing" if summary_only else "Event Report &amp; Invoice Summary", S_T), Paragraph(_xesc(name), ps("nm", fontName="Helvetica-Bold", fontSize=12.5, leading=16, textColor=INK, alignment=TA_CENTER, spaceAfter=2)),
              Paragraph(_xesc(meta + ("  ·  " if meta else "") + f"Prepared {generated}"), S_M), HRFlowable(width="100%", thickness=1.5, color=GOLD, spaceAfter=6)]
 
@@ -1218,7 +1225,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             rs, rd = int(getattr(ev, "price_single", 0) or 0), int(getattr(ev, "price_double", 0) or 0)
             if "single" in request.args: rs = _num(request.args["single"])
             if "double" in request.args: rd = _num(request.args["double"])
-            rep = build_report(gs, basis, rs, rd)
+            rep = build_report(gs, basis, rs, rd, ev)          # ev: only released cards are billed when the gate is on
             info = dict(name=(ev.weds_names or ev.name) if ev else "", day=getattr(ev, "event_day", "") or "",
                         date=getattr(ev, "event_date", "") or "", venue=getattr(ev, "event_venue", "") or "",
                         slug=getattr(ev, "slug", "event"))
