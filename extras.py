@@ -997,7 +997,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             name = ev.name if ev else "No Event"
         return render_template("pledges.html", rows=rows, cfg=cfg, event_name=name)
 
-        @app.route("/pledges/settings", methods=["POST"])
+    @app.route("/pledges/settings", methods=["POST"])
     @admin_required
     def pledges_settings():
         upgraded = 0
