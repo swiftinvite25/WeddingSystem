@@ -43,8 +43,9 @@
   <div><label>Minimum paid — Double card (TSh)</label><input type="number" min="0" name="min_double" value="{{ cfg.double }}"></div>
   <div><label>Minimum paid — Group/Family card (TSh)</label><input type="number" min="0" name="min_group" value="{{ cfg.group }}"></div></div>
   
+  <p class="hint">With the first box ticked, a <b>Single</b> card becomes <b>Double</b> automatically as soon as the amount paid reaches the Double minimum (payment saved, CSV imported, rules saved, or just before a card is sent).</p>
   <p><label><input type="checkbox" name="contrib_gate" {% if cfg.gate %}checked{% endif %}> <b>Only send cards and event reminders to guests who qualify</b> (pledge fully paid, OR minimum for their card type reached, OR released manually)</label></p>
-  <p><label><input type="checkbox" name="gate_completed_only" {% if cfg.completed_only %}checked{% endif %}> <b>Completed pledges only</b> (a partial payment does NOT release a card, even if a minimum above is reached. The minimums stay saved but are ignored while this is on)</label></p>
+  <p><label><input type="checkbox" name="gate_completed_only" {% if cfg.completed_only %}checked{% endif %}> <b>Completed pledges only</b> (a partial payment does NOT release a card. The minimums do not release cards while this is on, but the Double minimum still upgrades Single cards to Double)</label></p>
   <p><label><input type="checkbox" name="gate_scan" {% if cfg.gate_scan %}checked{% endif %}> Also refuse check-in at the gate for guests who do not qualify</label></p>
   <button>Save rules</button> <span class="hint">With the first box OFF the app works exactly as before (everyone gets a card).</span></form></div>
 
@@ -77,13 +78,15 @@ function totals(){let p=0,d=0,rl=0,w=0;rows.forEach(r=>{p+=+r.querySelector('.pl
  tp.textContent=fmt(p);td.textContent=fmt(d);tb.textContent=fmt(Math.max(p-d,0));cr.textContent=cfg.gate?rl:'—';cw.textContent=cfg.gate?w:'—';
  cc.textContent='('+rows.filter(r=>{const pl=+r.querySelector('.pl').value||0;return pl>0&&paid.get(r)>=pl}).length+')'}
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+const applyType=(r,x)=>{if(x&&x.card_type&&x.card_type!==r.dataset.t){r.dataset.t=x.card_type;r.children[2].textContent=x.card_type.charAt(0).toUpperCase()+x.card_type.slice(1)}};
 rows.forEach(r=>{refresh(r);const id=r.dataset.id;
  r.querySelector('.pl').oninput=()=>{refresh(r);totals()};
  r.querySelector('.pd').oninput=()=>{paid.set(r,Math.max(0,+r.querySelector('.pd').value||0));refresh(r);totals()};
  r.querySelector('.ov').onchange=async e=>{const x=await post('/pledges/override/'+id,{on:e.target.checked});if(!x.success)e.target.checked=!e.target.checked;refresh(r);totals()};
- r.querySelector('.sv').onclick=async e=>{const x=await post('/pledges/save/'+id,{pledge:r.querySelector('.pl').value,paid:paid.get(r)});e.target.textContent=x.success?'Saved ✓':'Error';setTimeout(()=>e.target.textContent='Save',1500)};
+ r.querySelector('.sv').onclick=async e=>{const x=await post('/pledges/save/'+id,{pledge:r.querySelector('.pl').value,paid:paid.get(r)});if(x.success){applyType(r,x);refresh(r);totals()}e.target.textContent=x.success?(x.upgraded?'Saved ✓ Double':'Saved ✓'):'Error';setTimeout(()=>e.target.textContent='Save',1500)};
  r.querySelector('.ad').onclick=async()=>{const a=prompt('Amount received (TSh).\nTo correct a mistake, type a NEGATIVE number, or just edit the Paid box and press Save:');if(!a)return;const n=parseInt(a.replace(/[, ]/g,''),10);if(isNaN(n))return alert('Enter a number');
   const x=await post('/pledges/save/'+id,{add:n});if(x.success){paid.set(r,x.paid);r.querySelector('.pl').value=x.pledge;refresh(r);totals();
+   if(x.upgraded){applyType(r,x);refresh(r);totals();alert('Card upgraded to Double: the amount paid reached the Double minimum.')}
    if(cfg.gate&&stat(r)[0]==='r'&&r.dataset.sent==='0')alert('This guest now qualifies. Go to Send Cards to send their card.')}else alert('Failed')}});
 rows.forEach(r=>{r.querySelector('.rm').onclick=async e=>{const id=r.dataset.id,b=e.target,body={kind:'personal',guest_id:+id};
  const pv=await post('/reminder_preview',body);if(!pv.success)return alert(pv.error||'Cannot send a reminder to this guest.');

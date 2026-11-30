@@ -601,6 +601,71 @@ def get_active_event(db):
     return ev
 
 
+import re as _re
+
+_QR_ID_RE = _re.compile(r"^(EV\d+-GUEST-\d+)(?:-R(\d+))?$")
+
+
+def _next_qr_id(qr_id: str) -> str:
+    """EV1-GUEST-0007 -> EV1-GUEST-0007-R1 -> EV1-GUEST-0007-R2 ..."""
+    m = _QR_ID_RE.match(qr_id or "")
+    if not m:
+        return f"{qr_id or 'CARD'}-R1"
+    return f"{m.group(1)}-R{int(m.group(2) or 0) + 1}"
+
+
+def replace_card(guest):
+    """The card TYPE changed, so the old card (printed or already sent) must stop working:
+    1) the guest gets a NEW QR code id; the old QR no longer matches anyone (the scanner says 'old card'),
+    2) the old QR image and the old card image are deleted and the new QR image is stored,
+    3) if a card had already been sent, the guest becomes 'pending' again so 'Send pending cards' sends the new one.
+    The caller commits."""
+    old_qr_file = qr_filename_from_guest(guest)
+    guest.qr_code_id = _next_qr_id(guest.qr_code_id)
+    try:
+        guest.qr_code_url = upload_to_supabase(QR_BUCKET, qr_filename_from_guest(guest),
+                                               generate_qr_bytes(guest.qr_code_id), content_type="image/png")
+    except Exception as e:
+        logging.warning(f"New QR upload failed for {guest.name}: {e}")
+    delete_from_supabase(QR_BUCKET, old_qr_file)
+    delete_from_supabase(CARDS_BUCKET, card_filename_from_guest(guest))
+    if guest.whatsapp_sent or guest.at_sms_sent:
+        guest.whatsapp_sent  = False
+        guest.whatsapp_error = None
+        guest.at_sms_sent    = False
+        guest.at_sms_sent_at = None      # so the duplicate guard does not block sending the new card
+
+
+def card_type_for(guest, event):
+    """-> 'double' when a SINGLE card has reached the Double minimum (PAID amount, contribution rule ON), else None."""
+    if not event or not getattr(event, "contrib_gate", False):
+        return None
+    mn = int(getattr(event, "min_double", 0) or 0)
+    if mn <= 0 or (guest.card_type or "single").lower() != "single":
+        return None
+    return "double" if int(guest.paid_amount or 0) >= mn else None
+
+
+def apply_card_rules(db, event, guests=None):
+    """Upgrade Single -> Double for every guest (or just the given ones) whose PAID amount reached the Double
+    minimum. The old card is replaced (new QR, old one stops working). Never downgrades.
+    Returns how many cards were upgraded."""
+    if not event:
+        return 0
+    if guests is None:
+        guests = db.query(Guest).filter_by(event_id=event.id).all()
+    done = 0
+    for g in guests:
+        if card_type_for(g, event):
+            g.card_type  = "double"
+            g.group_size = max(2, int(g.group_size or 1))
+            replace_card(g)
+            done += 1
+    if done:
+        db.commit()
+    return done
+
+
 def require_event(f):
     @wraps(f)
     def decorated(*args, **kwargs):
@@ -1022,6 +1087,11 @@ def add_guest():
                          checked_in_count=0, event_id=eid,
                          pledge_amount=pledge, paid_amount=paid))
             db.commit()
+
+            _g = db.query(Guest).filter_by(qr_code_id=qr_id).first()
+            if _g and apply_card_rules(db, ev, [_g]):
+                card_type, group_size = "double", _g.group_size
+
             money_txt = f" Pledge TSh {pledge:,}, paid TSh {paid:,}." if (pledge or paid) else ""
             flash(f"Guest '{name or phone}' added. Card: {card_type.title()}, entries: {group_size}.{money_txt}", "success")
             return redirect(url_for('view_all'))
@@ -1118,6 +1188,8 @@ def upload_csv():
                 added += 1
             db.commit()
 
+            apply_card_rules(db, ev)
+
         flash(f"CSV processed — Added: {added}, Updated: {updated}, Skipped: {skipped}", "success")
         return redirect(url_for('view_all'))
 
@@ -1142,6 +1214,18 @@ def update_status():
             guest = None
             if qr_code_id:
                 guest = db.query(Guest).filter_by(qr_code_id=qr_code_id).first()
+                if not guest:    # an OLD card whose QR was replaced when the card type changed?
+                    m   = _re.match(r"^EV(\d+)-GUEST-(\d+)", str(qr_code_id))
+                    cur = (db.query(Guest).filter_by(event_id=int(m.group(1)), visual_id=int(m.group(2))).first()
+                           if m else None)
+                    if cur and cur.qr_code_id != qr_code_id:
+                        return jsonify(
+                            success=False, replaced=True,
+                            message=(f"OLD CARD - it was replaced by a new {(cur.card_type or '').title()} card. "
+                                     f"Ask {cur.name} for the NEW card."),
+                            guest={"visual_id": cur.visual_id, "name": cur.name,
+                                   "card_type": (cur.card_type or "").title(),
+                                   "remaining_entries": (cur.group_size or 1) - (cur.checked_in_count or 0)})
             if not guest and visual_id:
                 guest = db.query(Guest).filter_by(
                     visual_id=int(visual_id), event_id=eid).first()
@@ -1430,10 +1514,17 @@ def edit_guest(guest_id):
                     flash("Unknown card type.", "danger")
                     return redirect(request.url)
 
+                type_changed     = (guest.card_type or "").lower() != new_card_type
                 guest.card_type  = new_card_type
                 guest.group_size = new_group_size
+                if type_changed:
+                    replace_card(guest)          # new QR: the old card stops working
                 db.commit()
-                flash('Guest updated successfully.', 'success')
+                if type_changed:
+                    flash('Card type changed. A NEW QR code was created and the old card no longer works. '
+                          'Send the new card to this guest.', 'warning')
+                else:
+                    flash('Guest updated successfully.', 'success')
                 return redirect(url_for('view_all'))
 
             return render_template('edit_guest.html', guest=guest)
@@ -1443,6 +1534,36 @@ def edit_guest(guest_id):
             flash(f'Error updating guest: {e}', 'danger')
             current_app.logger.error(f"Error updating guest {guest_id}: {e}", exc_info=True)
             return redirect(url_for('view_all'))
+
+
+# -------------------- regenerate_qr_codes --------------------
+@app.route('/regenerate_qr_codes')
+@admin_required
+def regenerate_qr_codes():
+    with get_db_session() as db:
+        try:
+            ev     = get_active_event(db)
+            eid    = ev.id if ev else None
+            guests = db.query(Guest).filter_by(event_id=eid).all()
+            for guest in guests:
+                if guest.visual_id is None:
+                    guest.visual_id = get_next_visual_id(db)
+                vid      = str(guest.visual_id).zfill(4)
+                _m       = _QR_ID_RE.match(guest.qr_code_id or "")
+                rev      = int(_m.group(2)) if (_m and _m.group(2)) else 0     # keep the revision: replaced cards stay replaced
+                qr_id    = f"EV{eid or 0}-GUEST-{vid}" + (f"-R{rev}" if rev else "")
+                qr_bytes = generate_qr_bytes(qr_id)
+                qr_url   = upload_to_supabase(QR_BUCKET, qr_filename_from_guest(guest),
+                                              qr_bytes, content_type="image/png")
+                guest.qr_code_id  = qr_id
+                guest.qr_code_url = qr_url
+            db.commit()
+            flash("QR codes regenerated.", "success")
+        except Exception as e:
+            db.rollback()
+            flash(f"Error regenerating QR codes: {e}", "danger")
+            current_app.logger.error(f"Error regenerating QR codes: {e}", exc_info=True)
+    return redirect(url_for('view_all'))
 
 
 @app.route('/scan_qr')
@@ -1474,34 +1595,6 @@ def delete_guest(guest_id):
     return redirect(url_for('view_all'))
 
 
-# -------------------- regenerate_qr_codes --------------------
-
-@app.route('/regenerate_qr_codes')
-@admin_required
-def regenerate_qr_codes():
-    with get_db_session() as db:
-        try:
-            ev     = get_active_event(db)
-            eid    = ev.id if ev else None
-            guests = db.query(Guest).filter_by(event_id=eid).all()
-            for guest in guests:
-                if guest.visual_id is None:
-                    guest.visual_id = get_next_visual_id(db)
-                vid      = str(guest.visual_id).zfill(4)
-                qr_id    = f"EV{eid or 0}-GUEST-{vid}"
-                qr_bytes = generate_qr_bytes(qr_id)
-                qr_url   = upload_to_supabase(QR_BUCKET, qr_filename_from_guest(guest),
-                                              qr_bytes, content_type="image/png")
-                guest.qr_code_id  = qr_id
-                guest.qr_code_url = qr_url
-            db.commit()
-            flash("QR codes regenerated.", "success")
-        except Exception as e:
-            db.rollback()
-            flash(f"Error regenerating QR codes: {e}", "danger")
-            current_app.logger.error(f"Error regenerating QR codes: {e}", exc_info=True)
-    return redirect(url_for('view_all'))
-
 
 # ===========================================================================
 # CARD GENERATION
@@ -1522,6 +1615,7 @@ def generate_guest_cards():
             _bold_font_path()
         except FileNotFoundError as e:
             return jsonify(success=False, error=str(e)), 500
+        apply_card_rules(db, ev)        
         guests = db.query(Guest).filter_by(event_id=eid).order_by(Guest.visual_id).all()
         ids    = [g.visual_id for g in guests if g.qr_code_url]
     return jsonify(success=True, visual_ids=ids, total=len(ids),
@@ -1566,6 +1660,7 @@ def download_card_by_id(visual_id):
                 return redirect(url_for('view_all'))
 
             ev             = get_active_event(db)
+            apply_card_rules(db, ev, [guest])
             template_bytes = _get_event_template_bytes(ev)
             qr_data        = generate_qr_bytes(guest.qr_code_id)
             qr_img         = Image.open(BytesIO(qr_data))
@@ -1592,6 +1687,7 @@ def download_all_cards():
         with get_db_session() as db:
             ev     = get_active_event(db)
             eid    = ev.id if ev else None
+            apply_card_rules(db, ev)
             guests = db.query(Guest).filter_by(event_id=eid).order_by(Guest.visual_id).all()
             guest_snapshots = [
                 {
@@ -1862,6 +1958,8 @@ def _send_to_guest(guest, db, send_wa=True, send_sms=True, event=None):
     wa_status = "skipped"
     sms_status = "skipped"
     messages = []
+    
+    apply_card_rules(db, event, [guest])
 
         # ── Check whether the invitation card is released ───────────────
     _ok, _why, _base = card_status(guest, event)
@@ -2568,6 +2666,78 @@ def download_client_report():
                      download_name=filename,
                      mimetype='application/pdf')
 
+def _stored_card_matches_type(cached_bytes, guest, event, template_bytes):
+    """-> ('ok' | 'outdated' | 'unknown', type shown on the stored card image).
+    Draws the card with the CURRENT type and with the OTHER type; the card-type label is the only difference between
+    the two drawings, so the stored image is compared inside that small area only."""
+    from PIL import ImageChops, ImageStat
+    cur = (guest.card_type or "single").lower()
+    opp = "double" if cur == "single" else "single"
+
+    class _G:
+        pass
+
+    def draw(t):
+        g = _G()
+        g.visual_id, g.name, g.card_type, g.group_size = guest.visual_id, guest.name, t, guest.group_size
+        qr = Image.open(BytesIO(generate_qr_bytes(guest.qr_code_id)))
+        return _draw_card(g, qr, template_bytes=template_bytes, event=event).convert("L")
+
+    a, b = draw(cur), draw(opp)
+    box = ImageChops.difference(a, b).getbbox()
+    if not box:
+        return "unknown", cur
+    stored = Image.open(BytesIO(cached_bytes)).convert("L")
+    if stored.size != a.size:
+        stored = stored.resize(a.size)
+    dist = lambda ref: ImageStat.Stat(ImageChops.difference(stored.crop(box), ref.crop(box))).mean[0]
+    return ("ok", cur) if dist(a) <= dist(b) else ("outdated", opp)
+
+
+@app.route('/outdated_cards')
+@admin_required
+def outdated_cards():
+    with get_db_session() as db:
+        ev   = get_active_event(db)
+        gs   = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
+        rows = [dict(id=g.id, vid=str(g.visual_id or 0).zfill(4), name=g.name or "",
+                     ctype=(g.card_type or "single").title(), replaced=("-R" in (g.qr_code_id or "")))
+                for g in gs if g.whatsapp_sent or g.at_sms_sent]
+        name = ev.name if ev else "No Event"
+    return render_template('outdated_cards.html', rows=rows, event_name=name)
+
+
+@app.route('/outdated_cards/check/<int:guest_id>', methods=['POST'])
+@admin_required
+def outdated_card_check(guest_id):
+    try:
+        with get_db_session() as db:
+            guest = db.get(Guest, guest_id)
+            if not guest:
+                return jsonify(success=False, error="Guest not found"), 404
+            ev = db.get(Event, guest.event_id) if guest.event_id else get_active_event(db)
+            try:
+                cached = download_from_supabase(CARDS_BUCKET, card_filename_from_guest(guest))
+            except Exception:
+                return jsonify(success=True, state="nostored")      # no stored image: cannot tell what the guest received
+            state, shown = _stored_card_matches_type(cached, guest, ev, _get_event_template_bytes(ev))
+            return jsonify(success=True, state=state, shown=shown.title(), now=(guest.card_type or "single").title())
+    except Exception as e:
+        current_app.logger.exception(f"outdated_card_check failed for {guest_id}: {e}")
+        return jsonify(success=False, error=str(e)), 500
+
+
+@app.route('/outdated_cards/fix/<int:guest_id>', methods=['POST'])
+@admin_required
+def outdated_card_fix(guest_id):
+    with get_db_session() as db:
+        guest = db.get(Guest, guest_id)
+        if not guest:
+            return jsonify(success=False, error="Guest not found"), 404
+        replace_card(guest)
+        db.commit()
+        return jsonify(success=True)
+
 register_extras(
     app,
     get_active_event=get_active_event,
@@ -2579,6 +2749,7 @@ register_extras(
     admin_required=admin_required,
     at_send_sms=at_send_sms,
     at_configured=at_configured,
+    apply_card_rules=apply_card_rules,
 )
 
 if __name__ == "__main__":

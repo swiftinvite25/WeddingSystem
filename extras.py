@@ -727,7 +727,7 @@ def build_statement_pdf(title, date_str, allrows, shown, pending, flt_label, foo
 def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                     upload_to_supabase, delete_from_supabase,
                     login_required, admin_required,
-                    at_send_sms, at_configured):
+                    at_send_sms, at_configured,apply_card_rules=None):
 
         # ── Card rules: Single -> Double when the amount reaches the Double minimum ──
     def _rule_candidates(db, ev, basis):
@@ -980,48 +980,6 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             db.commit()
             return jsonify(success=True, override=g.card_override)
 
-    @app.route("/pledges/save/<int:gid>", methods=["POST"])
-    @admin_required
-    def pledge_save(gid):
-        d = request.get_json() or {}
-        with get_db_session() as db:
-            g = db.get(Guest, gid)
-            if not g:
-                return jsonify(success=False, error="Guest not found"), 404
-            if "pledge" in d: g.pledge_amount = _num(d["pledge"])
-            if "paid" in d:   g.paid_amount   = _num(d["paid"])
-            if "add" in d:    g.paid_amount   = max(0, (g.paid_amount or 0) + int(float(d["add"] or 0)))
-            db.commit()
-            return jsonify(success=True, pledge=g.pledge_amount or 0, paid=g.paid_amount or 0)
-
-    @app.route("/pledges/import", methods=["POST"])
-    @admin_required
-    def pledges_import():
-        f = request.files.get("file")
-        if not f or not f.filename:
-            flash("Choose a CSV file.", "danger")
-            return redirect(url_for("pledges_page"))
-        done = missed = 0
-        reader = csv.DictReader(StringIO(f.read().decode("utf-8-sig")))
-        with get_db_session() as db:
-            ev = get_active_event(db)
-            by_phone = {to_whatsapp_number(g.phone): g for g in
-                        db.query(Guest).filter_by(event_id=ev.id if ev else None).all() if g.phone}
-            for raw in reader:
-                r = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
-                g = by_phone.get(to_whatsapp_number(r.get("phone") or r.get("simu") or ""))
-                if not g:
-                    missed += 1
-                    continue
-                p = r.get("pledge") or r.get("ahadi")
-                a = r.get("paid") or r.get("amelipa")
-                if p not in (None, ""): g.pledge_amount = _num(p)
-                if a not in (None, ""): g.paid_amount   = _num(a)
-                done += 1
-            db.commit()
-        flash(f"Imported: {done} updated, {missed} phone numbers not found in this event.", "success")
-        return redirect(url_for("pledges_page"))
-
 
     @app.route("/pledges")
     @admin_required
@@ -1039,9 +997,10 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             name = ev.name if ev else "No Event"
         return render_template("pledges.html", rows=rows, cfg=cfg, event_name=name)
 
-    @app.route("/pledges/settings", methods=["POST"])
+        @app.route("/pledges/settings", methods=["POST"])
     @admin_required
     def pledges_settings():
+        upgraded = 0
         with get_db_session() as db:
             ev = get_active_event(db)
             if ev:
@@ -1052,7 +1011,57 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                 ev.gate_scan = "gate_scan" in request.form
                 ev.gate_completed_only = "gate_completed_only" in request.form
                 db.commit()
-                flash("Contribution rules saved.", "success")
+                if apply_card_rules:
+                    upgraded = apply_card_rules(db, ev)       # new Double minimum -> upgrade everyone who qualifies
+        flash("Contribution rules saved." + (f" {upgraded} card(s) upgraded to Double." if upgraded else ""), "success")
+        return redirect(url_for("pledges_page"))
+
+    @app.route("/pledges/save/<int:gid>", methods=["POST"])
+    @admin_required
+    def pledge_save(gid):
+        d = request.get_json() or {}
+        with get_db_session() as db:
+            g = db.get(Guest, gid)
+            if not g:
+                return jsonify(success=False, error="Guest not found"), 404
+            if "pledge" in d: g.pledge_amount = _num(d["pledge"])
+            if "paid" in d:   g.paid_amount   = _num(d["paid"])
+            if "add" in d:    g.paid_amount   = max(0, (g.paid_amount or 0) + int(float(d["add"] or 0)))
+            db.commit()
+            ev = db.get(Event, g.event_id) if g.event_id else get_active_event(db)
+            upgraded = bool(apply_card_rules and apply_card_rules(db, ev, [g]))   # payment reached the Double minimum
+            return jsonify(success=True, pledge=g.pledge_amount or 0, paid=g.paid_amount or 0,
+                           card_type=(g.card_type or "single").lower(), upgraded=upgraded)
+
+    @app.route("/pledges/import", methods=["POST"])
+    @admin_required
+    def pledges_import():
+        f = request.files.get("file")
+        if not f or not f.filename:
+            flash("Choose a CSV file.", "danger")
+            return redirect(url_for("pledges_page"))
+        done = missed = upgraded = 0
+        reader = csv.DictReader(StringIO(f.read().decode("utf-8-sig")))
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            by_phone = {to_whatsapp_number(g.phone): g for g in
+                        db.query(Guest).filter_by(event_id=ev.id if ev else None).all() if g.phone}
+            for raw in reader:
+                r = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+                g = by_phone.get(to_whatsapp_number(r.get("phone") or r.get("simu") or ""))
+                if not g:
+                    missed += 1
+                    continue
+                p = r.get("pledge") or r.get("ahadi")
+                a = r.get("paid") or r.get("amelipa")
+                if p not in (None, ""): g.pledge_amount = _num(p)
+                if a not in (None, ""): g.paid_amount   = _num(a)
+                done += 1
+            db.commit()
+            if apply_card_rules:
+                upgraded = apply_card_rules(db, ev)
+        flash(f"Imported: {done} updated, {missed} phone numbers not found in this event."
+              + (f" {upgraded} card(s) upgraded to Double." if upgraded else ""), "success")
         return redirect(url_for("pledges_page"))
 
     # ── Template helper: card release status for the active event ────────

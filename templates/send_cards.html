@@ -11,7 +11,7 @@
 .sc .go{min-height:58px;font-size:1.05rem}.sc details>summary{cursor:pointer;font-weight:600;list-style:none;padding:.4rem 0}.sc details>summary::-webkit-details-marker{display:none}
 </style>
 <div class="sc">
-<h2 class="mb-1">Send cards</h2><p class="text-muted small mb-1">Send each guest their personal card by WhatsApp and SMS.</p><div id="atBal" class="small text-muted mb-3">📱 SMS balance: checking…</div>
+<h2 class="mb-1">Send cards</h2><p class="text-muted small mb-1">Send each guest their personal card by WhatsApp and SMS. <a href="/outdated_cards">Check sent cards for outdated types</a></p><div id="atBal" class="small text-muted mb-3">📱 SMS balance: checking…</div>
 
 <div class="row g-2 mb-3">
   <div class="col-4 col-md-2"><div class="st"><b>{{ total }}</b><span>Guests</span></div></div>
@@ -67,6 +67,7 @@
 <div class="chips">
   <button class="btn btn-sm btn-outline-secondary active" onclick="filt('all',this)">All</button>
   <button class="btn btn-sm btn-outline-success" onclick="filt('done',this)">✅ Completed pledges</button>
+  <button class="btn btn-sm btn-outline-info" onclick="filt('replaced',this)">🔄 Replaced cards</button>
   <button class="btn btn-sm btn-outline-danger" onclick="filt('wa-failed',this)">WA failed</button>
   <button class="btn btn-sm btn-outline-warning" onclick="filt('wa-pending',this)">WA pending</button>
   <button class="btn btn-sm btn-outline-danger" onclick="filt('sms-failed',this)">SMS failed</button>
@@ -81,11 +82,11 @@
 <thead class="table-light"><tr><th>#</th><th>Name</th><th>Phone</th><th>Card</th>{% if contrib_gate %}<th>Contribution</th>{% endif %}<th>WhatsApp</th><th>SMS</th><th>RSVP</th><th>Thank-you</th><th>Actions</th></tr></thead>
 <tbody>
 {% for guest in guests %}
-<tr id="row-{{ guest.id }}" data-wa="{{ 'sent' if guest.whatsapp_sent else ('failed' if guest.whatsapp_error else 'pending') }}" data-sms="{{ 'sent' if guest.at_sms_sent else ('failed' if guest.at_sms_error else 'pending') }}" data-rsvp="{{ guest.rsvp_status or 'none' }}" data-waiting="{{ 1 if contrib_gate and not card_state(guest)[0] else 0 }}" data-done="{{ 1 if (guest.pledge_amount or 0) > 0 and (guest.paid_amount or 0) >= (guest.pledge_amount or 0) else 0 }}" data-bad="{{ 0 if sms_ok(guest.phone) else 1 }}">
+<tr id="row-{{ guest.id }}" data-wa="{{ 'sent' if guest.whatsapp_sent else ('failed' if guest.whatsapp_error else 'pending') }}" data-sms="{{ 'sent' if guest.at_sms_sent else ('failed' if guest.at_sms_error else 'pending') }}" data-rsvp="{{ guest.rsvp_status or 'none' }}" data-waiting="{{ 1 if contrib_gate and not card_state(guest)[0] else 0 }}" data-done="{{ 1 if (guest.pledge_amount or 0) > 0 and (guest.paid_amount or 0) >= (guest.pledge_amount or 0) else 0 }}" data-replaced="{{ 1 if '-R' in (guest.qr_code_id or '') else 0 }}" data-bad="{{ 0 if sms_ok(guest.phone) else 1 }}">
   <td data-label="Card no.">{{ (guest.visual_id or 0)|string|zfill(4) }}</td>
   <td class="fw-semibold cell-title">{{ guest.name }}</td>
   <td data-label="Phone">{{ guest.phone }}{% if not sms_ok(guest.phone) %} <span class="badge bg-danger" title="SMS will not be sent">⚠ no SMS</span>{% endif %}</td>
-  <td data-label="Card type">{{ (guest.card_type or 'single')|title }}</td>
+  <td data-label="Card type">{{ (guest.card_type or 'single')|title }}{% if '-R' in (guest.qr_code_id or '') %} <span class="badge bg-info" title="Card was replaced: the old card no longer works">replaced</span>{% endif %}</td>
   {% if contrib_gate %}<td data-label="Contribution">{% if card_state(guest)[0] %}<span class="badge bg-success">Released</span>{% else %}<span class="badge bg-danger">Waiting</span>{% endif %}</td>{% endif %}
   <td data-label="WhatsApp" id="wa-status-{{ guest.id }}">{% if guest.whatsapp_sent %}<span class="badge bg-success">Sent{% if guest.whatsapp_sent_at %} <small>({{ guest.whatsapp_sent_at|fmt_eat('%d %b %H:%M') }})</small>{% endif %}</span>{% elif guest.whatsapp_error %}<span class="badge bg-danger" title="{{ guest.whatsapp_error }}">Failed</span>{% else %}<span class="badge bg-secondary">Pending</span>{% endif %}</td>
   <td data-label="SMS" id="sms-status-{{ guest.id }}">{% if guest.at_sms_sent %}<span class="badge bg-info text-white">Sent{% if guest.at_sms_sent_at %} <small>({{ guest.at_sms_sent_at|fmt_eat('%d %b %H:%M') }})</small>{% endif %}</span>{% elif guest.at_sms_error %}<span class="badge bg-danger" title="{{ guest.at_sms_error }}">Failed</span>{% else %}<span class="badge bg-secondary">Pending</span>{% endif %}</td>
@@ -136,7 +137,7 @@ async function runBulk(kind,resend){
 const bulkUnified=r=>runBulk('both',r),bulkOne=(k,r)=>runBulk(k,r);
 async function single(kind,id,btn){const t=btn.textContent;btn.disabled=true;btn.textContent='⏳';try{await steps[kind](id,{})}catch(e){}btn.textContent=t;btn.disabled=false}
 function filt(f,btn){document.querySelectorAll('.chips .btn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
- document.querySelectorAll('#guest-table tbody tr[id]').forEach(r=>{const d=r.dataset;r.style.display=({all:1,done:d.done==='1','wa-failed':d.wa==='failed','wa-pending':d.wa==='pending','sms-failed':d.sms==='failed','sms-pending':d.sms==='pending',attending:d.rsvp==='attending',waiting:d.waiting==='1',invalid:d.bad==='1'})[f]?'':'none'})}
+ document.querySelectorAll('#guest-table tbody tr[id]').forEach(r=>{const d=r.dataset;r.style.display=({all:1,done:d.done==='1',replaced:d.replaced==='1','wa-failed':d.wa==='failed','wa-pending':d.wa==='pending','sms-failed':d.sms==='failed','sms-pending':d.sms==='pending',attending:d.rsvp==='attending',waiting:d.waiting==='1',invalid:d.bad==='1'})[f]?'':'none'})}
 fetch('/at_balance').then(r=>r.json()).then(d=>{$('atBal').innerHTML=d.success?'📱 SMS balance: <b>'+esc(d.balance||'?')+'</b>':'📱 SMS balance unavailable'}).catch(()=>{$('atBal').textContent=''});
 if(new URLSearchParams(location.search).get('scope')==='done'&&$('sc_done'))$('sc_done').checked=true;
 scopeChanged();
