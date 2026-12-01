@@ -479,6 +479,25 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=Non
     got = lambda g: int(getattr(g, "paid_amount", 0) or 0)
     sent = lambda g: bool(getattr(g, "whatsapp_sent", False) or getattr(g, "at_sms_sent", False))
     done = [g for g in all_guests if owed(g) > 0 and got(g) >= owed(g)]      # pledge fully paid
+    # contribution groups (every guest lands in exactly one): completed / reached the Single minimum but not completed /
+    # paid something below the minimum / paid nothing
+    mn_s = int(getattr(event, "min_single", 0) or 0) if event is not None else 0
+    mn_d = int(getattr(event, "min_double", 0) or 0) if event is not None else 0
+    grp = dict(completed=0, qualified=0, qualified_double=0, below=0, nothing=0, nothing_pledged=0, min_single=mn_s, min_double=mn_d)
+    for g in all_guests:
+        pl, pd = owed(g), got(g)
+        if pl > 0 and pd >= pl:
+            grp["completed"] += 1
+        elif pd <= 0:
+            grp["nothing"] += 1
+            if pl > 0:
+                grp["nothing_pledged"] += 1
+        elif mn_s > 0 and pd >= mn_s:
+            grp["qualified"] += 1
+            if mn_d > 0 and pd >= mn_d:
+                grp["qualified_double"] += 1
+        else:
+            grp["below"] += 1
     return dict(
         basis=basis, issued=issued, attended=attended, lines=lines, rates=dict(single=rs, double=rd),
         total_qty=sum(l["qty"] for l in lines), total=sum(l["amount"] for l in lines),
@@ -486,6 +505,7 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=Non
         cards_attended=len(entered), no_shows=len(guests) - len(entered),
         rsvp_yes=sum(1 for g in guests if g.rsvp_status == "attending"), rsvp_no=sum(1 for g in guests if g.rsvp_status == "not_attending"),
         pledged=sum(owed(g) for g in all_guests), paid=sum(got(g) for g in all_guests),   # money figures cover everyone
+        pay_groups=grp,
         released_only=released_only, not_released=len(waiting),
         waiting_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", pledge=owed(g), paid=got(g)) for g in waiting],
         pledge_completed=len(done), completed_sent=sum(1 for g in done if sent(g)),

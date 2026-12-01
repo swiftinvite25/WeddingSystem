@@ -1112,7 +1112,8 @@ def upload_csv():
 
         import re as _re
         reader = csv.DictReader(StringIO(file.stream.read().decode("utf-8-sig")))
-        added = updated = skipped = 0
+        added, updated, skipped = [], [], []      # lists of dicts: shown on the result page
+        upgraded = 0
 
         def norm_row(row):   # headers like "Amount Paid" / "amount_paid" / "Card Type" all work
             return {_re.sub(r'[^a-z]', '', (k or '').lower()): (v or '').strip() for k, v in row.items()}
@@ -1137,12 +1138,13 @@ def upload_csv():
         with get_db_session() as db:
             ev  = get_active_event(db)
             eid = ev.id if ev else None
-            for row in reader:
+            for line_no, row in enumerate(reader, start=2):      # line 1 of the file is the header
                 r         = norm_row(row)
                 name      = pick(r, "name", "jina")
                 raw_phone = pick(r, "phone", "phonenumber", "simu")
                 if not raw_phone:
-                    skipped += 1
+                    skipped.append(dict(line=line_no, name=name, phone="",
+                                        reason="No phone number in this row"))
                     continue
                 phone     = to_whatsapp_number(raw_phone)
                 card_type = normalize(pick(r, "cardtype", "type"))
@@ -1163,11 +1165,22 @@ def upload_csv():
                 existing = db.query(Guest).filter_by(phone=phone, event_id=eid).first()
                 if existing:                         # same phone again: update the money, keep the card
                     if pledge is None and paid is None:
-                        skipped += 1
+                        skipped.append(dict(line=line_no, name=name, phone=phone,
+                                            reason=f"Phone already registered to {existing.name or 'a guest'} "
+                                                   f"(card {str(existing.visual_id or 0).zfill(4)}) and this row has no pledge/paid amounts to update"))
                         continue
-                    if pledge is not None: existing.pledge_amount = pledge
-                    if paid is not None:   existing.paid_amount   = paid
-                    updated += 1
+                    changes = []
+                    if pledge is not None:
+                        if (existing.pledge_amount or 0) != pledge:
+                            changes.append(f"Pledge {(existing.pledge_amount or 0):,} → {pledge:,}")
+                        existing.pledge_amount = pledge
+                    if paid is not None:
+                        if (existing.paid_amount or 0) != paid:
+                            changes.append(f"Paid {(existing.paid_amount or 0):,} → {paid:,}")
+                        existing.paid_amount = paid
+                    updated.append(dict(line=line_no, name=existing.name or name, phone=phone,
+                                        card=str(existing.visual_id or 0).zfill(4),
+                                        changes="; ".join(changes) or "No change (same amounts)"))
                     continue
 
                 visual_id = get_next_visual_id(db, eid)
@@ -1185,13 +1198,12 @@ def upload_csv():
                              checked_in_count=0, event_id=eid,
                              pledge_amount=pledge or 0, paid_amount=paid or 0))
                 db.flush()
-                added += 1
+                added.append(dict(line=line_no, name=name, phone=phone, card=str(visual_id).zfill(4),
+                                  card_type=card_type.title(), pledge=pledge or 0, paid=paid or 0))
             db.commit()
+            upgraded = apply_card_rules(db, ev)
 
-            apply_card_rules(db, ev)
-
-        flash(f"CSV processed — Added: {added}, Updated: {updated}, Skipped: {skipped}", "success")
-        return redirect(url_for('view_all'))
+        return render_template('csv_result.html', added=added, updated=updated, skipped=skipped, upgraded=upgraded)
 
     return render_template('upload_csv.html')
 

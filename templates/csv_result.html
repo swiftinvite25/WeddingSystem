@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>CSV result</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+{% include "_navbar.html" %}
+<div class="container py-3" style="max-width:760px">
+  <h5 class="mb-1">CSV processed</h5>
+  <p class="mb-2"><span class="badge text-bg-success">Added: {{ added|length }}</span>
+    <span class="badge text-bg-primary">Updated: {{ updated|length }}</span>
+    <span class="badge text-bg-{{ 'warning' if skipped else 'secondary' }}">Skipped: {{ skipped|length }}</span></p>
+  {% if upgraded %}<div class="alert alert-info py-2 small">{{ upgraded }} card(s) upgraded to Double because the amount paid reached the Double minimum.</div>{% endif %}
+  <div class="d-flex gap-2 mb-3">
+    <a href="{{ url_for('view_all') }}" class="btn btn-dark">View guests</a>
+    <a href="{{ url_for('upload_csv') }}" class="btn btn-outline-secondary">Upload another file</a>
+  </div>
+
+  <h6 class="mt-3">⚠ Skipped ({{ skipped|length }})</h6>
+  {% if skipped %}
+  <ul class="list-group mb-3">
+    {% for s in skipped %}
+    <li class="list-group-item small">
+      <strong>{{ s.name or '(no name)' }}</strong>{% if s.phone %} <span class="text-muted">· {{ s.phone }}</span>{% endif %}
+      <span class="text-muted">· line {{ s.line }}</span><br><span class="text-danger">{{ s.reason }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-muted small">Nobody was skipped ✓</p>{% endif %}
+
+  <h6 class="mt-3">🔄 Updated ({{ updated|length }})</h6>
+  {% if updated %}
+  <ul class="list-group mb-3">
+    {% for u in updated %}
+    <li class="list-group-item small"><strong>{{ u.name or '(no name)' }}</strong>
+      <span class="text-muted">· card {{ u.card }} · {{ u.phone }} · line {{ u.line }}</span><br>{{ u.changes }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-muted small">Nobody was updated.</p>{% endif %}
+
+  <h6 class="mt-3">✅ Added ({{ added|length }})</h6>
+  {% if added %}
+  <ul class="list-group mb-3">
+    {% for a in added %}
+    <li class="list-group-item small"><strong>{{ a.card }} · {{ a.name or '(no name)' }}</strong>
+      <span class="text-muted">· {{ a.phone }} · {{ a.card_type }}</span>
+      {% if a.pledge or a.paid %}<br>Pledge {{ '{:,}'.format(a.pledge) }} · Paid {{ '{:,}'.format(a.paid) }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-muted small">Nobody was added.</p>{% endif %}
+</div>
+</body>
+</html>

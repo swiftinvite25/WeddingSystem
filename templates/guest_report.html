@@ -23,6 +23,15 @@
 
   <div class="row g-3 mb-4" id="stats"></div>
 
+  <div id="secPay" class="d-none mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h5>💰 Who has paid what</h5>
+      {% if session.get('role') == 'admin' %}<a class="btn btn-sm btn-outline-success" href="/pledges">Open Michango</a>{% endif %}
+    </div>
+    <div class="row g-3" id="payBoxes"></div>
+    <div class="sub mt-2" id="payNote"></div>
+  </div>
+
   <div id="relNote" class="alert alert-warning d-none mb-4">
     <b id="relCount"></b> guest(s) have not qualified for a card yet (nothing paid, or below the minimum). They are <b>not counted</b> in the cards, attendance or invoice on this page.
     <details class="mt-1"><summary class="small">Show who</summary>
@@ -95,6 +104,13 @@ async function load(){const d=await fetch('/report_summary?'+params()).then(r=>r
  $('fam').innerHTML=d.family.map(r=>`<tr><td>${esc(r.vid)}</td><td>${esc(r.name)}</td><td class="text-end">${r.people}</td><td class="text-end">${r.units}</td><td class="text-end">${r.entered}</td><td class="text-end">${r.units_in}</td></tr>`).join('')
   +`<tr class="fw-bold table-light"><td></td><td>Total</td><td class="text-end">${d.issued.family_people}</td><td class="text-end">${d.issued.family_units}</td><td class="text-end">${d.attended.family_people}</td><td class="text-end">${d.attended.family_units}</td></tr>`;
  $('pdfBtn').href='/client_report?'+params();$('sumBtn').href='/treasurer_report?'+params();
+ const pg=d.pay_groups;$('secPay').classList.toggle('d-none',!(pg&&(d.pledged>0||d.paid>0)));
+ if(pg){$('payBoxes').innerHTML=[[pg.completed,'Pledge completed',''],
+   [pg.qualified,'Paid the Single minimum or more, pledge not complete',pg.min_double>0?pg.qualified_double+' of them reached the Double minimum':''],
+   [pg.below,'Paid something, below the Single minimum',''],
+   [pg.nothing,'Paid nothing',pg.nothing_pledged+' of them have a pledge']]
+   .map(s=>`<div class="col-6 col-lg-3"><div class="card-s text-center"><div class="num ${s[1]==='Paid nothing'?'r':''}">${s[0]}</div><div class="lbl">${s[1]}</div><div class="sub">${s[2]}</div></div></div>`).join('');
+  $('payNote').textContent=pg.min_single>0?'Single minimum: TSh '+fmt(pg.min_single)+'. Every guest is in exactly one box.':'The Single minimum is not set (0). Set it on the Michango page to count who has reached it.'}
  $('secDone').classList.toggle('d-none',!(d.pledged>0));
  $('pDone').textContent=d.pledge_completed+' guests · '+d.completed_sent+' cards sent';
  $('tDone').innerHTML=d.completed_list.length?d.completed_list.map(g=>`<tr data-s="${esc((g.name+' '+g.vid+' '+g.phone).toLowerCase())}"><td class="fw-bold text-success" data-label="Card no.">${esc(g.vid)}</td><td class="nm cell-title">${esc(g.name)}</td><td data-label="Phone">${esc(g.phone)}</td><td class="tt" data-label="Card">${esc(g.type)}</td><td data-label="Card sent">${g.sent?'<span class="badge bg-success">Sent</span>':'<span class="badge bg-secondary">Not sent</span>'}</td></tr>`).join(''):'<tr><td colspan="5" class="text-center text-muted py-4">No completed pledges yet.</td></tr>';
