@@ -9,6 +9,10 @@
 .pg .t{display:grid;grid-template-columns:repeat(5,1fr);gap:.6rem;text-align:center}
 .pg .t b{display:block;font-size:1.2rem;color:#185a3f}
 .pg .t span{font-size:.72rem;color:#6b7280}
+.pg .t4{grid-template-columns:repeat(4,1fr)}
+.pg .gx{cursor:pointer;border-radius:8px;padding:.3rem}
+.pg .gx.on{outline:2px solid #185a3f;background:#f0f7f4}
+.pg .gx small{display:block;font-size:.68rem;color:#6b7280}
 .pg table{width:100%;border-collapse:collapse;font-size:.88rem}
 .pg td,.pg th{padding:.45rem .3rem;border-bottom:1px solid #eee;text-align:left;vertical-align:middle}
 .pg th{font-size:.68rem;color:#6b7280;text-transform:uppercase}
@@ -29,7 +33,7 @@
 .pg .cfg{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem}
 .pg .cfg label{font-size:.8rem;font-weight:bold;display:block}
 .pg .cfg input{width:100%}
-@media(max-width:700px){.pg .t{grid-template-columns:repeat(2,1fr)}
+@media(max-width:700px){.pg .t,.pg .t4{grid-template-columns:repeat(2,1fr)}
 .pg .cfg{grid-template-columns:1fr}}
 </style>
 <div class="pg"><div class="w">
@@ -37,15 +41,22 @@
 <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap"><h1>Michango — {{ event_name }}</h1><a class="b" style="text-decoration:none;background:#c9a84c;padding:.55rem 1rem;border-radius:8px;color:#fff;font-weight:600" href="{{ url_for('contributions_excel') }}">⬇ Download Excel report</a> <a class="b" style="text-decoration:none;background:#185a3f;padding:.55rem 1rem;border-radius:8px;color:#fff;font-weight:600" href="{{ url_for('statement_page') }}">📄 Statement PDF</a> <a class="b" style="text-decoration:none;background:#7a4f4a;padding:.55rem 1rem;border-radius:8px;color:#fff;font-weight:600" href="/pledges/card_rules">🃏 Apply card rules</a> <a class="b" style="text-decoration:none;background:#15803d;padding:.55rem 1rem;border-radius:8px;color:#fff;font-weight:600" href="/pledges/completed.xlsx">⬇ Completed list (Excel) <span id="cc"></span></a> <a class="b" style="text-decoration:none;background:#15803d;padding:.55rem 1rem;border-radius:8px;color:#fff;font-weight:600" href="/pledges/completed.csv">CSV</a></div>
  <div class="t"><div><b id="tp">0</b><span>Pledged (TSh)</span></div><div><b id="td">0</b><span>Paid</span></div><div><b id="tb">0</b><span>Outstanding</span></div><div><b id="cr">0</b><span>Cards released</span></div><div><b id="cw">0</b><span>Waiting</span></div></div></div>
 
+<div class="box"><h3>Who has paid what <span class="hint">(tap a box to filter the list below, tap again to clear)</span></h3>
+ <div class="t t4">
+  <div class="gx" data-g="done"><b id="g1">0</b><span>Pledge completed</span></div>
+  <div class="gx" data-g="qual"><b id="g2">0</b><span>Paid the Single minimum or more, pledge not complete</span><small id="g2s"></small></div>
+  <div class="gx" data-g="below"><b id="g3">0</b><span>Paid something, below the Single minimum</span></div>
+  <div class="gx" data-g="none"><b id="g4">0</b><span>Paid nothing</span><small id="g4s"></small></div></div>
+ <p class="hint" id="gnote" style="margin:.6rem 0 0"></p></div>
+
 <div class="box"><h3>Card release rules</h3>
  <form method="post" action="{{ url_for('pledges_settings') }}"><div class="cfg">
   <div><label>Minimum paid — Single card (TSh)</label><input type="number" min="0" name="min_single" value="{{ cfg.single }}"></div>
   <div><label>Minimum paid — Double card (TSh)</label><input type="number" min="0" name="min_double" value="{{ cfg.double }}"></div>
   <div><label>Minimum paid — Group/Family card (TSh)</label><input type="number" min="0" name="min_group" value="{{ cfg.group }}"></div></div>
   
-  <p class="hint">With the first box ticked, a <b>Single</b> card becomes <b>Double</b> automatically as soon as the amount paid reaches the Double minimum (payment saved, CSV imported, rules saved, or just before a card is sent).</p>
+  <p class="hint">With the first box ticked, a <b>Single</b> card becomes <b>Double</b> automatically as soon as the amount paid reaches the Double minimum (payment saved, CSV imported, rules saved, or just before a card is sent). A card is <b>released</b> when the minimum for its type is reached or the pledge is complete. To send cards only to guests who completed their pledge, use <b>Send to</b> on the Send Cards page.</p>
   <p><label><input type="checkbox" name="contrib_gate" {% if cfg.gate %}checked{% endif %}> <b>Only send cards and event reminders to guests who qualify</b> (pledge fully paid, OR minimum for their card type reached, OR released manually)</label></p>
-  <p><label><input type="checkbox" name="gate_completed_only" {% if cfg.completed_only %}checked{% endif %}> <b>Completed pledges only</b> (a partial payment does NOT release a card. The minimums do not release cards while this is on, but the Double minimum still upgrades Single cards to Double)</label></p>
   <p><label><input type="checkbox" name="gate_scan" {% if cfg.gate_scan %}checked{% endif %}> Also refuse check-in at the gate for guests who do not qualify</label></p>
   <button>Save rules</button> <span class="hint">With the first box OFF the app works exactly as before (everyone gets a card).</span></form></div>
 
@@ -68,13 +79,21 @@ const base=t=>t==='single'?cfg.single:t==='double'?cfg.double:cfg.group;
 function stat(r){const p=+r.querySelector('.pl').value||0,d=paid.get(r),b=base(r.dataset.t)||0;
  if(!cfg.gate)return['n','Not required'];if(r.querySelector('.ov').checked)return['r','Released (manual)'];
  if(p>0&&d>=p)return['r','Released (pledge done)'];
- if(cfg.completed_only)return['w','Waiting'+(p>0?' — needs '+fmt(Math.max(p-d,0))+' more':' — no pledge')];
  if(b>0&&d>=b)return['r','Released (minimum)'];
  return['w','Waiting'+(b?' — needs '+fmt(Math.max(b-d,0))+' more':'')]}
 function refresh(r){const p=+r.querySelector('.pl').value||0,d=paid.get(r),bl=Math.max(p-d,0),c=r.querySelector('.bal');
  c.textContent=fmt(bl);c.className='bal '+(p>0&&bl===0?'ok':bl>0?'owe':'');const pi=r.querySelector('.pd');if(document.activeElement!==pi)pi.value=d;
  const[s,t]=stat(r);r.querySelector('.st').innerHTML='<span class="bd '+s+'">'+t+'</span>'}
-function totals(){let p=0,d=0,rl=0,w=0;rows.forEach(r=>{p+=+r.querySelector('.pl').value||0;d+=paid.get(r);const s=stat(r)[0];if(s==='r')rl++;if(s==='w')w++});
+const grp=r=>{const p=+r.querySelector('.pl').value||0,d=paid.get(r);if(p>0&&d>=p)return'done';if(d<=0)return'none';if(cfg.single>0&&d>=cfg.single)return'qual';return'below'};
+let gf='';
+function groups(){const c={done:0,qual:0,below:0,none:0};let qd=0,np=0;
+ rows.forEach(r=>{const g=grp(r);c[g]++;const d=paid.get(r),pl=+r.querySelector('.pl').value||0;if(g==='qual'&&cfg.double>0&&d>=cfg.double)qd++;if(g==='none'&&pl>0)np++});
+ g1.textContent=c.done;g2.textContent=c.qual;g3.textContent=c.below;g4.textContent=c.none;
+ g2s.textContent=cfg.double>0?qd+' of them reached the Double minimum':'';g4s.textContent=np+' of them have a pledge';
+ gnote.textContent=cfg.single>0?'Single minimum: TSh '+fmt(cfg.single)+'. Pledge completed = paid at least the full pledge.':'The Single minimum is not set (0). Set it under Card release rules to count who has reached it.'}
+function applyFilter(){const v=q.value.toLowerCase();rows.forEach(r=>r.style.display=(r.dataset.s.includes(v)&&(!gf||grp(r)===gf))?'':'none')}
+document.querySelectorAll('.gx').forEach(b=>b.onclick=()=>{gf=gf===b.dataset.g?'':b.dataset.g;document.querySelectorAll('.gx').forEach(x=>x.classList.toggle('on',x.dataset.g===gf));applyFilter()});
+function totals(){groups();applyFilter();let p=0,d=0,rl=0,w=0;rows.forEach(r=>{p+=+r.querySelector('.pl').value||0;d+=paid.get(r);const s=stat(r)[0];if(s==='r')rl++;if(s==='w')w++});
  tp.textContent=fmt(p);td.textContent=fmt(d);tb.textContent=fmt(Math.max(p-d,0));cr.textContent=cfg.gate?rl:'—';cw.textContent=cfg.gate?w:'—';
  cc.textContent='('+rows.filter(r=>{const pl=+r.querySelector('.pl').value||0;return pl>0&&paid.get(r)>=pl}).length+')'}
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
@@ -92,6 +111,6 @@ rows.forEach(r=>{r.querySelector('.rm').onclick=async e=>{const id=r.dataset.id,
  const pv=await post('/reminder_preview',body);if(!pv.success)return alert(pv.error||'Cannot send a reminder to this guest.');
  if(!confirm('Send this SMS ('+pv.segments+' part'+(pv.segments>1?'s':'')+')?\n\n'+pv.text))return;
  b.textContent='Sending…';const x=await post('/send_reminder_one/'+id,body);b.textContent=x.success?'Sent ✓':'Failed';if(!x.success)alert(x.error||'Failed');setTimeout(()=>b.textContent='📩 Remind',2500)}});
-totals();q.oninput=()=>{const v=q.value.toLowerCase();rows.forEach(r=>r.style.display=r.dataset.s.includes(v)?'':'none')};
+totals();q.oninput=applyFilter;
 </script></div>
 {% endblock %}

@@ -67,8 +67,7 @@ def _sig_ok(qr_code_id, sig) -> bool:
 
 def card_status(guest, event):
     """-> (cleared, reason, base). A card is released when the pledge is fully paid OR the minimum for the
-    card type is reached (or the organiser overrides). With the gate OFF everybody is cleared (old behaviour).
-    With 'completed pledges only' ON the minimums are ignored: only a fully paid pledge (or override) releases."""
+    card type is reached (or the organiser overrides). With the gate OFF everybody is cleared (old behaviour)."""
     if not event or not getattr(event, "contrib_gate", False):
         return True, "gate off", 0
     ct = (getattr(guest, "card_type", None) or "single").lower()
@@ -78,8 +77,6 @@ def card_status(guest, event):
     pledge, paid = int(getattr(guest, "pledge_amount", 0) or 0), int(getattr(guest, "paid_amount", 0) or 0)
     if pledge > 0 and paid >= pledge:
         return True, "pledge completed", base
-    if getattr(event, "gate_completed_only", False):
-        return False, "pledge not completed", base
     if base > 0 and paid >= base:
         return True, "minimum reached", base
     return False, "waiting", base
