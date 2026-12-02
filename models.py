@@ -71,6 +71,9 @@ def _run_migrations(engine):
             ("gate_completed_only", "BOOLEAN DEFAULT FALSE"),
             ("price_single",      "INTEGER DEFAULT 0"),
             ("price_double",      "INTEGER DEFAULT 0"),
+            ("price_pledge",     "INTEGER DEFAULT 0"),
+            ("price_sms",        "INTEGER DEFAULT 0"),
+            
             ("statement_note",    "TEXT"),
         ]:
             if col_def[0] not in ev_cols:
@@ -182,6 +185,10 @@ class Event(Base):
     # Billing rates (TSh per card) used by the client report
     price_single = Column(Integer, default=0)
     price_double = Column(Integer, default=0)
+
+    price_pledge = Column(Integer, default=0)   # TSh per guest with a pledge
+    price_sms    = Column(Integer, default=0)   # TSh per reminder SMS sent
+
     statement_note = Column(Text, nullable=True)     # footer of the contributions statement (deadline, payment details)
 
     # Status

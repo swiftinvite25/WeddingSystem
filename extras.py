@@ -440,12 +440,15 @@ def _units(n):
     return max(1, _math.ceil(max(1, int(n or 1)) / 2))
 
 
-def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=None):
+def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=None, rate_pledge=0, rate_sms=0):
     """Single source of truth for the report page, the PDF and the bill.
     basis 'issued'   = bill every card that was issued.
     basis 'attended' = bill only cards that were scanned at least once (family units from people who entered).
     With the contribution gate ON, only RELEASED cards (guests who qualified) are counted; guests who pledged
-    but have not qualified are left out of cards, attendance and billing (listed in 'waiting_list')."""
+    but have not qualified are left out of cards, attendance and billing (listed in 'waiting_list').
+    Michango service lines (only printed when their rate is above 0):
+      rate_pledge = TSh per guest who has a pledge (all guests, released or not)
+      rate_sms    = TSh per reminder SMS sent (sum of reminder_sms_count)"""
     ctype = lambda g: (g.card_type or "single").lower() if (g.card_type or "single").lower() in ("single", "double", "family") else "single"
     size = lambda g: max(1, int(g.group_size or 1))
     used = lambda g: int(g.checked_in_count or 0)
@@ -466,18 +469,25 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=Non
                     family_units=sum(r["units_in"] for r in fam_rows))
     base = attended if basis == "attended" else issued
     rs, rd = int(rate_single or 0), int(rate_double or 0)
+    rp, rm = int(rate_pledge or 0), int(rate_sms or 0)
     lines = [dict(label="Single cards", qty=base["single"], rate=rs, amount=base["single"] * rs),
              dict(label="Double cards", qty=base["double"], rate=rd, amount=base["double"] * rd)]
     if issued["family"]:
         lines.append(dict(label="Family / group cards (2 people = 1 double card)", qty=base["family_units"], rate=rd,
                           amount=base["family_units"] * rd))
+    cards_qty = sum(l["qty"] for l in lines)            # card lines only: SMS and pledge counts must not be added to it
     entered = [g for g in guests if used(g) >= 1]
     owed = lambda g: int(getattr(g, "pledge_amount", 0) or 0)
     got = lambda g: int(getattr(g, "paid_amount", 0) or 0)
     sent = lambda g: bool(getattr(g, "whatsapp_sent", False) or getattr(g, "at_sms_sent", False))
+    # michango service: counts cover EVERY guest, released or not
+    pledge_guests = sum(1 for g in all_guests if owed(g) > 0)
+    reminders = sum(int(getattr(g, "reminder_sms_count", 0) or 0) for g in all_guests)
+    if rp:
+        lines.append(dict(label="Michango management (guests with a pledge)", qty=pledge_guests, rate=rp, amount=pledge_guests * rp))
+    if rm:
+        lines.append(dict(label="Michango reminder messages sent", qty=reminders, rate=rm, amount=reminders * rm))
     done = [g for g in all_guests if owed(g) > 0 and got(g) >= owed(g)]      # pledge fully paid
-    # contribution groups (every guest lands in exactly one): completed / reached the Single minimum but not completed /
-    # paid something below the minimum / paid nothing
     mn_s = int(getattr(event, "min_single", 0) or 0) if event is not None else 0
     mn_d = int(getattr(event, "min_double", 0) or 0) if event is not None else 0
     grp = dict(completed=0, qualified=0, qualified_double=0, below=0, nothing=0, nothing_pledged=0, min_single=mn_s, min_double=mn_d)
@@ -496,8 +506,10 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=Non
         else:
             grp["below"] += 1
     return dict(
-        basis=basis, issued=issued, attended=attended, lines=lines, rates=dict(single=rs, double=rd),
-        total_qty=sum(l["qty"] for l in lines), total=sum(l["amount"] for l in lines),
+        basis=basis, issued=issued, attended=attended, lines=lines,
+        rates=dict(single=rs, double=rd, pledge=rp, sms=rm),
+        pledge_guests=pledge_guests, reminders_sent=reminders,
+        total_qty=cards_qty, total=sum(l["amount"] for l in lines),
         cards=len(guests), people_allowed=sum(size(g) for g in guests), people_entered=sum(used(g) for g in guests),
         cards_attended=len(entered), no_shows=len(guests) - len(entered),
         rsvp_yes=sum(1 for g in guests if g.rsvp_status == "attending"), rsvp_no=sum(1 for g in guests if g.rsvp_status == "not_attending"),
@@ -553,7 +565,7 @@ def build_client_pdf(ev, rep, generated, summary_only=False):
     rows = [[Paragraph(h, S_HD) for h in ("Item", "Quantity", "Rate (TSh)", "Amount (TSh)")]]
     for l in rep["lines"]:
         rows.append([P(l["label"]), P(l["qty"], S_R), P(_tsh(l["rate"]) if l["rate"] else "—", S_R), P(_tsh(l["amount"]) if l["rate"] else "—", S_R)])
-    rows.append([P("TOTAL", S_CB), P(rep["total_qty"], S_RB), P("", S_R), P(("TSh " + _tsh(rep["total"])) if (rep["rates"]["single"] or rep["rates"]["double"]) else "Rates not set", S_RB)])
+    rows.append([P("TOTAL", S_CB), P(rep["total_qty"], S_RB), P("", S_R), P(("TSh " + _tsh(rep["total"])) if rep["total"] > 0 else "Rates not set", S_RB)])
     story.append(table(rows, [W * .50, W * .14, W * .16, W * .20], [("BACKGROUND", (0, -1), (-1, -1), LIGHT), ("LINEABOVE", (0, -1), (-1, -1), 1, GREEN)]))
     story.append(Spacer(1, 3))
     story.append(Paragraph(f"Billed on: <b>{basis_txt}</b>. A family/group card is counted as double cards: every 2 people allowed (or entered, when billing on attendance) = 1 double card, rounded up.", S_N))
@@ -1249,9 +1261,12 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             ev = get_active_event(db)
             gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
             rs, rd = int(getattr(ev, "price_single", 0) or 0), int(getattr(ev, "price_double", 0) or 0)
+            rp, rm = int(getattr(ev, "price_pledge", 0) or 0), int(getattr(ev, "price_sms", 0) or 0)
             if "single" in request.args: rs = _num(request.args["single"])
             if "double" in request.args: rd = _num(request.args["double"])
-            rep = build_report(gs, basis, rs, rd, ev)          # ev: only released cards are billed when the gate is on
+            if "pledge" in request.args: rp = _num(request.args["pledge"])
+            if "sms" in request.args:    rm = _num(request.args["sms"])
+            rep = build_report(gs, basis, rs, rd, ev, rp, rm)   # ev: only released cards are billed when the gate is on
             info = dict(name=(ev.weds_names or ev.name) if ev else "", day=getattr(ev, "event_day", "") or "",
                         date=getattr(ev, "event_date", "") or "", venue=getattr(ev, "event_venue", "") or "",
                         slug=getattr(ev, "slug", "event"))
@@ -1273,9 +1288,13 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             ev = get_active_event(db)
             if not ev:
                 return jsonify(success=False, error="No event"), 400
-            ev.price_single, ev.price_double = _num(d.get("single")), _num(d.get("double"))
+            if "single" in d: ev.price_single = _num(d.get("single"))
+            if "double" in d: ev.price_double = _num(d.get("double"))
+            if "pledge" in d: ev.price_pledge = _num(d.get("pledge"))
+            if "sms" in d:    ev.price_sms    = _num(d.get("sms"))
             db.commit()
-            return jsonify(success=True, single=ev.price_single, double=ev.price_double)
+            return jsonify(success=True, single=ev.price_single or 0, double=ev.price_double or 0,
+                           pledge=ev.price_pledge or 0, sms=ev.price_sms or 0)
 
     @app.route("/client_report")
     @login_required
