@@ -526,6 +526,18 @@ def build_report(guests, basis="issued", rate_single=0, rate_double=0, event=Non
         not_entered_list=[dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", type=ctype(g), size=size(g),
                                rsvp=g.rsvp_status or "") for g in guests if used(g) == 0])
 
+def build_bill_message(info, rep):
+    """Swahili bill message for the client (plain text, editable on the Billing page)."""
+    sw = (("Single cards", "Kadi za Single"), ("Double cards", "Kadi za Double"), ("Family", "Kadi za Familia (watu 2 = kadi 1 ya Double)"),
+          ("Michango management", "Usimamizi wa michango (wenye ahadi)"), ("Michango reminder", "Ujumbe wa kumbusho za michango"))
+    out = ["Habari,", "", f"Hii ni ankara ya huduma za SwiftInvite kwa {info.get('name') or 'shughuli yenu'}:", ""]
+    for l in rep["lines"]:
+        if l["qty"] and l["rate"]:
+            label = next((s for k, s in sw if l["label"].startswith(k)), l["label"])
+            out.append(f"- {label}: {l['qty']:,} x {l['rate']:,} = TSh {l['amount']:,}")
+    out += ["", f"JUMLA: TSh {rep['total']:,}", "", "Asante kwa kuchagua SwiftInvite."]
+    return "\n".join(out)
+
 def _tsh(n):
     return f"{int(n or 0):,}"
 
@@ -1295,6 +1307,24 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             db.commit()
             return jsonify(success=True, single=ev.price_single or 0, double=ev.price_double or 0,
                            pledge=ev.price_pledge or 0, sms=ev.price_sms or 0)
+
+    @app.route("/billing", methods=["GET", "POST"])
+    @admin_required
+    def billing_page():
+        if request.method == "POST":
+            with get_db_session() as db:
+                ev = get_active_event(db)
+                if ev:
+                    ev.price_single = _num(request.form.get("single"))
+                    ev.price_double = _num(request.form.get("double"))
+                    ev.price_pledge = _num(request.form.get("pledge"))
+                    ev.price_sms    = _num(request.form.get("sms"))
+                    db.commit()
+            flash("Rates saved.", "success")
+            return redirect(url_for("billing_page", basis="attended" if request.form.get("basis") == "attended" else "issued"))
+        rep, info, _ev = _report_inputs()
+        return render_template("billing.html", rep=rep, info=info, msg=build_bill_message(info, rep),
+                               basis=rep["basis"], tsh=_tsh)
 
     @app.route("/client_report")
     @login_required
