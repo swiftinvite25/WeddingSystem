@@ -1,5 +1,18 @@
 {# Shared menu. Works with Bootstrap 5 (base.html) and with older Bootstrap 4 pages that still include this file. #}
 {% set ep = request.endpoint or '' %}{% set admin = session.get('role') == 'admin' %}{% set aid = session.get('active_event_id') %}
+
+{# Reports list: written ONCE, used by the top menu and by the phone bottom bar #}
+{% macro report_items(is_admin) %}
+  <li><a class="dropdown-item" href="{{ url_for('guest_report') }}">Live guest report</a></li>
+  {% if is_admin %}<li><a class="dropdown-item fw-bold font-weight-bold" href="{{ url_for('billing_page') }}">Billing &amp; invoice message</a></li>{% endif %}
+  <li><hr class="dropdown-divider"></li>
+  <li><a class="dropdown-item" href="{{ url_for('client_report_pdf') }}">Client report (PDF)</a></li>
+  <li><a class="dropdown-item" href="{{ url_for('treasurer_report_pdf') }}">Treasurer summary (PDF)</a></li>
+  <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='pdf') }}">Guest list (PDF)</a></li>
+  <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='csv') }}">Guest list (CSV)</a></li>
+  {% if is_admin %}<li><a class="dropdown-item" href="{{ url_for('download_excel') }}">Excel report</a></li>{% endif %}
+{% endmacro %}
+
 <nav class="navbar navbar-expand-lg navbar-dark bg-success mb-4">
   <div class="container">
     <a class="navbar-brand fw-bold font-weight-bold" href="{{ url_for('view_all') }}">🎉 SwiftInvite</a>
@@ -8,49 +21,46 @@
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-toggle="collapse" data-bs-target="#navMain" data-target="#navMain" aria-controls="navMain" aria-expanded="false" aria-label="Menu"><span class="navbar-toggler-icon"></span></button>
     <div class="collapse navbar-collapse" id="navMain">
       <ul class="navbar-nav me-auto mr-auto">
-        <li class="nav-item"><a class="nav-link {{ 'active' if ep in ['view_all','edit_guest'] }}" href="{{ url_for('view_all') }}">Guests</a></li>
 
         {% if admin %}
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['pledges_page','upload_csv','add_guest'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">1 · Contributions</a>
+          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['view_all','edit_guest','add_guest','upload_csv','phone_check'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Guests</a>
           <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="{{ url_for('view_all') }}">All guests</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('add_guest') }}">Add a guest</a></li>
             <li><a class="dropdown-item" href="{{ url_for('upload_csv') }}">Upload guests + pledges (CSV)</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('pledges_page') }}">Michango &amp; card rules</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('statement_page') }}">Contributions statement (PDF)</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('add_guest') }}">Add a single guest</a></li>
             <li><a class="dropdown-item" href="{{ url_for('phone_check') }}">Check phone numbers</a></li>
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['generate_cards_page','send_cards','guest_links_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">2 · Cards</a>
+          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['pledges_page','reminders_page','statement_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Michango</a>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="{{ url_for('pledges_page') }}">Michango &amp; card rules</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('reminders_page') }}">Reminders (SMS)</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('statement_page') }}">Contributions statement (PDF)</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('contributions_excel') }}">Contributions (Excel)</a></li>
+          </ul>
+        </li>
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['generate_cards_page','send_cards','outdated_cards','guest_links_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Cards</a>
           <ul class="dropdown-menu">
             <li><a class="dropdown-item" href="{{ url_for('generate_cards_page') }}">Generate cards</a></li>
             <li><a class="dropdown-item" href="{{ url_for('send_cards') }}">Send cards &amp; thank-you SMS</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('outdated_cards') }}">Check sent cards</a></li>
             <li><a class="dropdown-item" href="{{ url_for('guest_links_page') }}">Guest links &amp; RSVP</a></li>
             <li><a class="dropdown-item" href="{{ url_for('download_all_cards') }}">Download all cards (ZIP)</a></li>
           </ul>
         </li>
-        <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'reminders_page' }}" href="{{ url_for('reminders_page') }}">3 · Reminders</a></li>
         {% else %}
-        <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'send_cards' }}" href="{{ url_for('send_cards') }}">Send Cards</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if ep in ['view_all','edit_guest'] }}" href="{{ url_for('view_all') }}">Guests</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'send_cards' }}" href="{{ url_for('send_cards') }}">Send cards</a></li>
         {% endif %}
 
-        <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'scan_qr' }}" href="{{ url_for('scan_qr') }}">{{ '4 · ' if admin }}Scan QR</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'scan_qr' }}" href="{{ url_for('scan_qr') }}">Scan QR</a></li>
 
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['guest_report','billing_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">{{ '5 · ' if admin }}Reports</a>
-          <ul class="dropdown-menu">
-            <li><a class="dropdown-item" href="{{ url_for('guest_report') }}">Live guest report</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('client_report_pdf') }}">Client report (PDF)</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('treasurer_report_pdf') }}">Treasurer summary (PDF, no guest list)</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='pdf') }}">Guest list (PDF)</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='csv') }}">Guest list (CSV)</a></li>
-            {% if admin %}<li><a class="dropdown-item" href="{{ url_for('download_excel') }}">Excel report</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('contributions_excel') }}">Contributions (Excel)</a></li>
-            <li><a class="dropdown-item fw-bold font-weight-bold" href="{{ url_for('billing_page') }}">Billing &amp; invoice message</a></li>
-            <li><hr class="dropdown-divider"></li>
-            <li><a class="dropdown-item" href="{{ url_for('send_cards') }}">Thank-you SMS (Send Cards page)</a></li>{% endif %}
-          </ul>
+          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['guest_report','billing_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Reports</a>
+          <ul class="dropdown-menu">{{ report_items(admin) }}</ul>
         </li>
       </ul>
 
@@ -58,6 +68,9 @@
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle text-warning fw-bold font-weight-bold" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">📅 {{ active_event_name | default('Select Event') }}</a>
           <ul class="dropdown-menu dropdown-menu-end dropdown-menu-right">
+            {% if all_events %}
+            {% for ev in all_events %}<li><a class="dropdown-item {{ 'fw-bold font-weight-bold' if ev.id == aid }}" href="{{ url_for('event_switch', event_id=ev.id) }}">{{ '✓ ' if ev.id == aid }}{{ ev.name }}</a></li>{% endfor %}
+            <li><hr class="dropdown-divider"></li>{% endif %}
             {% if admin and aid %}
             <li><a class="dropdown-item" href="{{ url_for('event_edit', event_id=aid) }}">Event settings &amp; card template</a></li>
             <li><a class="dropdown-item" href="{{ url_for('event_site_edit', event_id=aid) }}">Event website</a></li>
@@ -67,8 +80,6 @@
             {% endif %}
             <li><a class="dropdown-item fw-bold font-weight-bold text-success" href="{{ url_for('events_list') }}">Manage events</a></li>
             {% if admin %}<li><a class="dropdown-item" href="{{ url_for('event_new') }}">+ New event</a></li>{% endif %}
-            {% if all_events %}<li><hr class="dropdown-divider"></li>
-            {% for ev in all_events %}<li><a class="dropdown-item {{ 'fw-bold font-weight-bold' if ev.id == aid }}" href="{{ url_for('event_switch', event_id=ev.id) }}">{{ '✓ ' if ev.id == aid }}{{ ev.name }}</a></li>{% endfor %}{% endif %}
           </ul>
         </li>
         <li class="nav-item"><a class="nav-link text-white-50" href="{{ url_for('logout') }}">Logout</a></li>
@@ -77,3 +88,32 @@
     {% endif %}
   </div>
 </nav>
+
+{% if session.get('logged_in') %}
+<style>
+  .si-bottombar{position:fixed;left:0;right:0;bottom:0;z-index:1030;display:flex;background:#fff;border-top:1px solid #dee2e6;
+    padding-bottom:env(safe-area-inset-bottom,0px);box-shadow:0 -2px 8px rgba(0,0,0,.08)}
+  .si-bottombar>a,.si-bottombar>.dropup{flex:1 1 0;min-width:0}
+  .si-bottombar a.si-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 2px;
+    min-height:56px;color:#6b7280;text-decoration:none;font-size:.72rem;line-height:1.1}
+  .si-bottombar a.si-tab i{font-size:1.25rem}
+  .si-bottombar a.si-tab.on{color:#185a3f;font-weight:700}
+  .si-bottombar .dropup{display:flex}.si-bottombar .dropup>a.si-tab{flex:1}
+  .si-bottombar .dropup .dropdown-toggle::after{display:none}
+  .si-bottombar .dropdown-menu{margin-bottom:6px}
+  @media (max-width:991.98px){
+    body{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}
+    #backToTopBtn{bottom:calc(84px + env(safe-area-inset-bottom,0px)) !important}
+  }
+</style>
+<div class="si-bottombar d-lg-none">
+  <a class="si-tab {{ 'on' if ep in ['view_all','edit_guest','add_guest','upload_csv','phone_check'] }}" href="{{ url_for('view_all') }}"><i class="bi bi-people"></i><span>Guests</span></a>
+  {% if admin %}<a class="si-tab {{ 'on' if ep in ['pledges_page','reminders_page','statement_page'] }}" href="{{ url_for('pledges_page') }}"><i class="bi bi-cash-coin"></i><span>Michango</span></a>{% endif %}
+  <a class="si-tab {{ 'on' if ep == 'send_cards' }}" href="{{ url_for('send_cards') }}"><i class="bi bi-send"></i><span>Send</span></a>
+  <a class="si-tab {{ 'on' if ep == 'scan_qr' }}" href="{{ url_for('scan_qr') }}"><i class="bi bi-qr-code-scan"></i><span>Scan</span></a>
+  <div class="dropup">
+    <a class="si-tab {{ 'on' if ep in ['guest_report','billing_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false"><i class="bi bi-bar-chart"></i><span>Reports</span></a>
+    <ul class="dropdown-menu dropdown-menu-end dropdown-menu-right">{{ report_items(admin) }}</ul>
+  </div>
+</div>
+{% endif %}
