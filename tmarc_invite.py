@@ -49,6 +49,17 @@ EVENT_FIELDS = {
 SITE_EXTRA = {"rsvp_deadline": "27 December 2026", "wedding_dt": "2026-12-28T18:00"}
 
 
+# Every T-MARC link (SMS, WhatsApp, scan link) uses this address, whichever address the team is logged in on.
+LINK_BASE = "https://tmarclaunch.co.tz"
+
+
+def link_base(event):
+    """T-MARC's own domain for the T-MARC event, '' for every other event."""
+    names = f"{getattr(event, 'name', None) or ''} {getattr(event, 'weds_names', None) or ''}".lower()
+    corporate = (getattr(event, "event_type", None) or "") == "Corporate"
+    return LINK_BASE if corporate and "t-marc" in names else ""
+
+
 def whatsapp_text(text):
     """The card is attached to the WhatsApp message, so the link is only for the reply."""
     return text.replace("Confirm attendance and get your invitation card:",

@@ -45,7 +45,7 @@
     <input id="slink" class="form-control mb-2" readonly aria-label="Client scan link">
     <div class="d-flex gap-2"><button type="button" class="btn btn-success" id="scopy">Copy link</button>
     <form method="POST" action="{{ url_for('scan_link_save') }}"><button class="btn btn-outline-danger" name="action" value="off">Turn off</button></form></div>
-    <script>(()=>{const i=document.getElementById('slink'),b=document.getElementById('scopy');i.value=location.origin+{{ link.path|tojson }};b.onclick=async()=>{i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Copied'}catch(e){}}})()</script>
+    <script>(()=>{const i=document.getElementById('slink'),b=document.getElementById('scopy');i.value=({{ (link.base or "")|tojson }}||location.origin)+{{ link.path|tojson }};b.onclick=async()=>{i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Copied'}catch(e){}}})()</script>
     {% else %}<form method="POST" action="{{ url_for('scan_link_save') }}"><label class="form-label" for="suntil">Stop working at</label>
     <input id="suntil" type="datetime-local" name="until" class="form-control mb-2" value="{{ link.default }}" required>
     <button class="btn btn-success">Create link</button></form>{% endif %}

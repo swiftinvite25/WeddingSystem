@@ -31,6 +31,7 @@ from flask import g as flask_g
 from urllib.parse import quote as url_encode
 from whatsapp import send_guest_card
 import tmarc_invite
+from tmarc_invite import link_base
 from extras import _wdt, _wextra, _EAT, register_extras, render_invite_text, event_site_url, event_site_path, card_cleared, card_status, sms_allowed, recently_sent
 from sms_africastalking import send_sms as at_send_sms, is_configured as at_configured
 import time
@@ -1664,7 +1665,7 @@ def scan_qr():
             if ev:
                 on    = bool(ev.scan_token and int(ev.scan_until or 0) > time.time())
                 start = _wdt(_wextra(ev).get('wedding_dt')) or now_eat()
-                link  = dict(event=ev.name,
+                link  = dict(event=ev.name, base=link_base(ev),
                              path=url_for('client_scan', token=ev.scan_token) if on else '',
                              until=datetime.fromtimestamp(ev.scan_until, _EAT).strftime('%d %b %Y %H:%M') if on else '',
                              default=(max(start, now_eat()) + timedelta(days=1)).strftime('%Y-%m-%dT06:00'))

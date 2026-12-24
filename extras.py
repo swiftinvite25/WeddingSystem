@@ -20,7 +20,7 @@ from flask import (
 from PIL import Image, ImageOps
 
 from models import Guest, Event, get_db_session, PendingPledge
-from tmarc_invite import whatsapp_text
+from tmarc_invite import link_base, whatsapp_text
 
 PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").rstrip("/")
 SITE_BUCKET     = os.getenv("SUPABASE_SITE_BUCKET", "event-sites")
@@ -102,7 +102,7 @@ def event_site_url(event, guest=None) -> str:
     try:
         if not event or not getattr(event, "site_enabled", False) or not event.slug:
             return ""
-        base = PUBLIC_BASE_URL
+        base = link_base(event) or PUBLIC_BASE_URL
         if not base:
             try:
                 base = request.host_url.rstrip("/")
@@ -882,7 +882,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             data = dict(id=ev.id, name=ev.name, slug=ev.slug, title=ev.weds_names or ev.name, etype=ev.event_type or "Wedding",
                         day=ev.event_day or "", date=ev.event_date or "", venue=ev.event_venue or "",
                         hero=getattr(ev, "site_hero_url", None) or "", gallery=_site_gallery(ev))
-            public_url = f"{PUBLIC_BASE_URL or request.host_url.rstrip('/')}/e/{ev.slug}"
+            public_url = f"{link_base(ev) or PUBLIC_BASE_URL or request.host_url.rstrip('/')}/e/{ev.slug}"
         return render_template("event_site_form.html", event=data, sections=FIELD_SECTIONS, vals=vals, public_url=public_url)
 
     @app.route("/events/<int:event_id>/site/remove_image", methods=["POST"])
@@ -1222,7 +1222,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                         card_url = url_for("public_guest_card", slug=ev.slug, g=_g, s=_s)
         dev = bool(app.debug or os.getenv("FLASK_ENV") == "development")
         w = build_wedding(ev, gname, dev, rsvp)
-        base = PUBLIC_BASE_URL or request.host_url.rstrip("/")
+        base = link_base(ev) or PUBLIC_BASE_URL or request.host_url.rstrip("/")
         w["url"] = f"{base}/w/{ev.slug}"
         w["card_url"] = card_url
         w["time"] = getattr(ev, "site_event_time", None) or (w["cer"] or {}).get("time", "")
@@ -1251,7 +1251,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             if not start:
                 return "Wedding date not configured", 404
             loc = (w["cer"] or {}).get("addr") or w["place"]
-            body = build_ics(w['names'], start, loc, (PUBLIC_BASE_URL or request.host_url.rstrip("/")) + f"/w/{slug}")
+            body = build_ics(w['names'], start, loc, (link_base(ev) or PUBLIC_BASE_URL or request.host_url.rstrip("/")) + f"/w/{slug}")
         return app.response_class(body, mimetype="text/calendar",
                                   headers={"Content-Disposition": f"attachment; filename=wedding-{slug}.ics"})
 
@@ -1322,7 +1322,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
         with get_db_session() as db:
             ev = get_active_event(db)
             gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
-            base = PUBLIC_BASE_URL or request.host_url.rstrip("/")
+            base = link_base(ev) or PUBLIC_BASE_URL or request.host_url.rstrip("/")
             wording = (getattr(ev, "sms_template", None) or "").strip() or \
                 "Habari {guest_name}, karibu kwenye ukurasa wa mwaliko wako na uthibitishe kuhudhuria: {rsvp_link}"
             rows = [dict(id=g.id, guest=g, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "",
