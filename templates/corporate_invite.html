@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{ w.names }}</title>
+<meta name="description" content="Invitation: {{ w.names }}, {{ w.date_long }}">
+<meta property="og:title" content="{{ w.names }}"><meta property="og:description" content="{{ w.date_long }}{% if w.place %}, {{ w.place }}{% endif %}">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#c08a4a">
+<style>
+@font-face{font-family:Crimson;src:url("{{ url_for('static', filename='fonts/CrimsonPro-SemiBold.ttf') }}");font-weight:600;font-display:swap}
+:root{--tan:#c9985c;--ink:#1f150b;--soft:#5c4630;--paper:#fbf6ef;--line:#e3d3be;--ok:#1d6b45}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,h2{font-family:Crimson,Georgia,serif;font-weight:600;line-height:1.15;margin:0;text-wrap:balance}
+p{margin:0}a{color:inherit}:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+header{background:var(--tan);padding:2.5rem 1.25rem 2.25rem}main{padding:0 1.25rem 3rem}
+.in{max-width:36rem;margin:0 auto}h1{font-size:clamp(1.9rem,7vw,2.75rem);margin:.5rem 0 1rem}h2{font-size:1.5rem;margin-bottom:.75rem}
+.hi{font-size:1.1rem}section{padding:2rem 0;border-bottom:1px solid var(--line)}section:last-child{border:0}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-top:1rem}
+.btn{display:block;width:100%;min-height:3.25rem;padding:.8rem 1rem;border:2px solid var(--ink);border-radius:8px;background:transparent;color:var(--ink);font-family:inherit;font-size:1rem;font-weight:600;line-height:1.3;text-align:center;text-decoration:none;cursor:pointer}
+.btn.main,.btn[aria-pressed=true]{background:var(--ink);color:#fff}.btns .btn[aria-pressed=false]{background:transparent;color:var(--ink)}
+.btn[disabled]{opacity:.55;cursor:wait}#msg{margin-top:.9rem;min-height:1.6em;font-weight:600}#msg.ok{color:var(--ok)}#msg.bad{color:#a32015}
+.muted{color:var(--soft)}.card img{display:block;width:100%;height:auto;border-radius:6px;background:var(--line)}.card .btn{margin-top:1rem}
+dl{display:grid;grid-template-columns:6.5rem 1fr;gap:.6rem 1rem;margin:0}dt{color:var(--soft)}dd{margin:0;font-weight:600}
+.story{white-space:pre-line}#ct{white-space:pre-line}
+@media(max-width:22rem){.btns{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header><div class="in">
+<p class="hi">{% if w.guest %}Dear {{ w.guest }}, you are invited to{% else %}You are invited to{% endif %}</p>
+<h1>{{ w.names }}</h1>
+<p><strong>{{ w.date_long }}</strong>{% if w.time %}<br>{{ w.time }}{% endif %}{% if w.place %}<br>{{ w.place }}{% endif %}</p>
+</div></header>
+<main><div class="in">
+<section id="rsvp"><h2>Will you attend?</h2>
+{% if w.rsvp %}<p class="muted">{% if w.deadline %}Please reply by {{ w.deadline }}. {% endif %}You can change your answer later.</p>
+<div id="box" data-url="{{ url_for('public_wedding_rsvp', slug=w.slug) }}" data-g="{{ w.rsvp.g }}" data-s="{{ w.rsvp.s }}">
+<div class="btns"><button type="button" class="btn" data-v="attending" aria-pressed="{{ 'true' if w.rsvp.status == 'attending' else 'false' }}">I will attend</button>
+<button type="button" class="btn" data-v="not_attending" aria-pressed="{{ 'true' if w.rsvp.status == 'not_attending' else 'false' }}">I can't attend</button></div>
+<p id="msg" role="status" aria-live="polite">{% if w.rsvp.status == 'attending' %}Your reply: I will attend.{% elif w.rsvp.status == 'not_attending' %}Your reply: I can't attend.{% endif %}</p></div>
+{% else %}<p>To reply, open the personal link in your invitation message{% if w.contact_text %}, or use the contact below{% endif %}.</p>{% endif %}
+</section>
+{% if w.card_url %}<section class="card" id="card"><h2>Your invitation card</h2>
+<img src="{{ w.card_url }}" alt="Invitation card for {{ w.guest }} with entry QR code" onerror="this.parentNode.remove()">
+<a class="btn main" href="{{ w.card_url }}&amp;dl=1">Save card</a>
+<p class="muted" style="margin-top:.75rem">Please bring this card, on your phone or printed. The QR code is scanned at the entrance.</p></section>{% endif %}
+<section><h2>Event details</h2>{% if w.story_own %}<p class="story" style="margin-bottom:1.25rem">{{ w.story_own }}</p>{% endif %}
+<dl><dt>Date</dt><dd>{{ w.date_long }}</dd>{% if w.time %}<dt>Time</dt><dd>{{ w.time }}</dd>{% endif %}{% if w.place %}<dt>Venue</dt><dd>{{ w.place }}</dd>{% endif %}{% if w.dress %}<dt>Dress code</dt><dd>{{ w.dress }}</dd>{% endif %}</dl></section>
+{% if w.contact_text %}<section id="contact"><h2>Contact</h2><p id="ct">{{ w.contact_text }}</p></section>{% endif %}
+</div></main>
+<script>
+(function(){const box=document.getElementById('box'),ct=document.getElementById('ct');
+if(ct)ct.innerHTML=ct.innerHTML.replace(/\+?\d[\d ]{8,14}\d/g,m=>'<a href="tel:'+m.replace(/\s/g,'')+'">'+m+'</a>');
+if(!box)return;const bs=[...box.querySelectorAll('button')],msg=document.getElementById('msg');
+bs.forEach(b=>b.onclick=async()=>{bs.forEach(x=>x.disabled=true);msg.className='';msg.textContent='Saving…';
+try{const r=await fetch(box.dataset.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({g:box.dataset.g,s:box.dataset.s,status:b.dataset.v})});const d=await r.json();if(!r.ok||!d.success)throw 0;
+bs.forEach(x=>x.setAttribute('aria-pressed',x===b));msg.className='ok';msg.textContent=d.status==='attending'?'Thank you. We look forward to welcoming you.':"Thank you for letting us know."}
+catch(e){msg.className='bad';msg.textContent='Your reply was not saved. Please try again{{ " or call the contact below" if w.contact_text }}.'}
+bs.forEach(x=>x.disabled=false)})})();
+</script></body></html>

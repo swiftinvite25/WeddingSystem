@@ -17,17 +17,30 @@
 .pg .y{color:#15803d}
 .pg .n{color:#dc2626}
 .pg .sc{overflow-x:auto}
+.pg .rv button{background:#fff;color:#374151;border:1px solid #9ca3af;white-space:nowrap}
+.pg .rv button[data-v=attending][aria-pressed=true]{background:#15803d;border-color:#15803d;color:#fff}
+.pg .rv button[data-v=not_attending][aria-pressed=true]{background:#b91c1c;border-color:#b91c1c;color:#fff}
+.pg #counts{font-weight:600}.pg select{padding:.35rem;margin-bottom:.7rem}
 </style>
 <div class="pg"><div class="w"><div class="b"><h1>Personal website links — {{ event_name }}</h1>
-<p class="h">Each guest has their own link. When they open it they see their name and the <b>Nitakuwepo / Sitakuwepo</b> buttons, and their answer is saved here. Use these to test the RSVP buttons, or to send a link by WhatsApp. SMS messages do not contain the link.</p>
+<p class="h">Each guest has their own link to reply. <b>WhatsApp</b> opens a chat with the invitation and link already typed. When someone replies by phone, record it with <b>Attending</b> or <b>Declined</b>; press it again to clear.</p>
+<p id="counts" aria-live="polite"></p>
 {% if not site_on %}<p class="warn">The event website is OFF. Turn it on in Event Website, otherwise these links show "Page not found".</p>{% endif %}
-<input type="search" id="q" placeholder="Search name or phone…">
+<input type="search" id="q" placeholder="Search name or phone…" aria-label="Search name or phone">
+<label class="h">Show <select id="f"><option value="">all guests</option><option value="none">no reply yet</option><option value="attending">attending</option><option value="not_attending">declined</option></select></label>
 <div class="sc cards-wrap"><table class="table-cards"><thead><tr><th>#</th><th>Guest</th><th>RSVP</th><th>Personal link</th></tr></thead><tbody>
 {% for r in rows %}<tr data-s="{{ (r.name ~ ' ' ~ r.phone)|lower }}"><td data-label="Card no.">{{ r.vid }}</td><td class="cell-title">{{ r.name }}<br><span class="h">{{ r.phone }}</span></td>
-<td data-label="RSVP">{% if r.rsvp == 'attending' %}<span class="y">Nitakuwepo</span>{% elif r.rsvp == 'not_attending' %}<span class="n">Sitakuwepo</span>{% else %}<span class="h">—</span>{% endif %}</td>
+<td data-label="RSVP"><span class="rv" data-id="{{ r.id }}"><button type="button" data-v="attending" aria-pressed="{{ 'true' if r.rsvp == 'attending' else 'false' }}">Attending</button> <button type="button" data-v="not_attending" aria-pressed="{{ 'true' if r.rsvp == 'not_attending' else 'false' }}">Declined</button></span></td>
 <td class="cell-actions"><button class="cp" data-u="{{ r.url }}">Copy link</button> <a class="bt g" href="{{ r.url }}" target="_blank" rel="noopener">Open</a>
-<a class="bt wa" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone }}?text={{ ('Habari ' ~ r.name ~ ', karibu kwenye ukurasa wa mwaliko wako na uthibitishe kuhudhuria: ' ~ r.url)|urlencode }}">WhatsApp</a></td></tr>{% endfor %}
+<a class="bt wa" target="_blank" rel="noopener" href="https://wa.me/{{ to_whatsapp_number(r.phone) }}?text={{ r.text|urlencode }}">WhatsApp</a></td></tr>{% endfor %}
 </tbody></table></div></div></div>
 <script>document.querySelectorAll('.cp').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.u);b.textContent='Copied ✓'}catch(e){prompt('Copy this link:',b.dataset.u)}setTimeout(()=>b.textContent='Copy link',1800)});
-q.oninput=()=>{const v=q.value.toLowerCase();document.querySelectorAll('tbody tr').forEach(r=>r.style.display=r.dataset.s.includes(v)?'':'none')};</script></div>
+const Q=document.getElementById('q'),F=document.getElementById('f'),rows=[...document.querySelectorAll('.pg tbody tr')];
+const reply=r=>{const b=r.querySelector('.rv [aria-pressed=true]');return b?b.dataset.v:'none'};
+function show(){const v=Q.value.toLowerCase();rows.forEach(r=>r.style.display=r.dataset.s.includes(v)&&(!F.value||reply(r)===F.value)?'':'none')}
+function count(){const n={attending:0,not_attending:0,none:0};rows.forEach(r=>n[reply(r)]++);document.getElementById('counts').textContent=`${n.attending} attending, ${n.not_attending} declined, ${n.none} no reply yet`}
+Q.oninput=F.onchange=show;count();
+document.querySelectorAll('.rv button').forEach(b=>b.onclick=async()=>{const box=b.parentNode,bs=box.querySelectorAll('button'),status=b.getAttribute('aria-pressed')==='true'?'':b.dataset.v;bs.forEach(x=>x.disabled=true);
+try{const r=await fetch(`/guests/${box.dataset.id}/rsvp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})}),d=await r.json();if(!d.success)throw new Error(d.error);
+bs.forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===status));count()}catch(e){alert('The reply was not saved: '+e.message)}bs.forEach(x=>x.disabled=false)});</script></div>
 {% endblock %}

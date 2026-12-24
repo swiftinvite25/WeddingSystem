@@ -10,6 +10,15 @@
   </div>
 </div>
 
+{% if event %}
+<form method="POST" action="{{ url_for('event_setup_tmarc', event_id=event.id) }}" class="card p-3 shadow-sm mb-4"
+      onsubmit="return confirm({{ ('Set up &quot;' ~ event.name ~ '&quot; as the T-MARC launch? This replaces its details, wording and WhatsApp template, and turns its guest page on.')|replace('&quot;', '\'')|tojson|forceescape }})">
+  <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+    <div><strong>T-MARC corporate launch</strong><br><small class="text-muted">Fills in the event details, invitation wording and English guest page. Your card, guests and keys stay as they are.</small></div>
+    <button type="submit" class="btn btn-outline-primary">Set up as T-MARC launch</button>
+  </div>
+</form>
+{% endif %}
 <form method="POST" enctype="multipart/form-data" class="card p-4 shadow-sm mb-4">
   <h5 class="mb-3 text-success">Event Details</h5>
   <div class="row g-3 mb-4">
@@ -128,14 +137,12 @@
              placeholder="e.g. SwiftInvite">
     </div>
     <div class="col-12">
-      <label class="form-label">Invitation SMS wording <small class="text-muted">(leave blank for the default Swahili invitation)</small></label>
-      <textarea name="sms_template" id="smsTemplate" class="form-control" rows="8">{{ event.sms_template if event else '' }}</textarea>
+      <label class="form-label">Invitation wording: SMS and WhatsApp button <small class="text-muted">(leave blank for the default Swahili invitation)</small></label>
+      <textarea name="sms_template" class="form-control" rows="10">{{ event.sms_template if event else '' }}</textarea>
       <div class="form-text">
-        Use <code>{% raw %}{guest_name}{% endraw %}</code>, <code>{% raw %}{card_number}{% endraw %}</code> and <code>{% raw %}{card_type}{% endraw %}</code>.
-        Emojis are removed when sending, because they more than double the SMS cost.
+        {% raw %}Use <code>{guest_name}</code>, <code>{card_number}</code>, <code>{card_type}</code> and <code>{rsvp_link}</code> (needs the Event Website turned on).{% endraw %}
+        SMS leaves out emojis, because they more than double the cost.
       </div>
-      <button type="button" class="btn btn-sm btn-outline-primary mt-2" onclick="applyTmarcInvite()">Fill in T-MARC launch invitation (SMS + WhatsApp)</button>
-      <div class="form-text">Fills this box and the WhatsApp template name, language and config above. Click Save Changes afterwards.</div>
     </div>
   </div>
 
@@ -206,32 +213,6 @@
   </form>
 
   <script>
-  const TMARC_SMS = `Dear {guest_name},
-
-T-MARC Tanzania, in collaboration with the Ministry of Health, cordially invites you to grace its Official Corporate Launch Event, introducing a New Standard of Confidence, Quality & Protection.
-
-Date: Monday, 28th December 2026
-Time: 6:00 PM - 11:00 PM
-Venue: Four Points by Sheraton (Formerly New Africa Hotel)
-
-Dress Code: Smart Casual
-
-Your presence will be a great honour as we celebrate this remarkable milestone.
-
-We look forward to welcoming you.
-
-RSVP: Janeth Beatus - +255 710 021 742
-
-This invitation is strictly by invitation only.
-
-Guest No.: {card_number}`;
-  function applyTmarcInvite() {
-    const set = (name, value) => { document.querySelector(`[name="${name}"]`).value = value; };
-    set('sms_template', TMARC_SMS);
-    set('wa_template_name', 'tmarc_launch_invitation');
-    set('wa_template_language', 'en');
-    set('wa_template_config', JSON.stringify({has_image_header: true, body_vars: ["guest_name", "card_number"], has_buttons: false}));
-  }
   const PRESETS = {
     default: {
       card_num:  {x:45, y:50, size:38, color:"#185a3f"},

@@ -28,7 +28,8 @@ def fmt_eat(dt, fmt='%H:%M') -> str:
 from functools import wraps
 from urllib.parse import quote as url_encode
 from whatsapp import send_guest_card
-from extras import register_extras, event_site_url, event_site_path, card_cleared, card_status, sms_allowed, recently_sent
+import tmarc_invite
+from extras import register_extras, render_invite_text, event_site_url, event_site_path, card_cleared, card_status, sms_allowed, recently_sent
 from sms_africastalking import send_sms as at_send_sms, is_configured as at_configured
 import time
 
@@ -404,6 +405,17 @@ def _generate_card_bytes(guest, event=None) -> bytes | None:
         logging.error(f"_generate_card_bytes failed for {guest.name}: {e}")
         return None
 
+
+def get_guest_card_bytes(guest, event=None) -> bytes | None:
+    """The stored card, or a freshly drawn one. Never falls back to the default wedding design when the
+    event has its own template."""
+    try:
+        return download_from_supabase(CARDS_BUCKET, card_filename_from_guest(guest))
+    except Exception:
+        if event and event.card_template_url and not _get_event_template_bytes(event):
+            return None
+        return _generate_card_bytes(guest, event=event)
+
 # ---------------------------------------------------------------------------
 # Utility helpers
 # ---------------------------------------------------------------------------
@@ -475,24 +487,15 @@ EVENT_TYPE_LABELS = {
     "Other":        "SHEREHE",
 }
 
-def _render_sms_template(template, guest) -> str:
-    """Fill in an event's own SMS wording. Emojis are dropped: one emoji makes every part 67 characters instead of 153."""
-    text = _sms_ascii(template.replace("\r\n", "\n"))
-    text = "\n".join(line.strip() for line in text.split("\n")).strip()
-    values = {
-        "{guest_name}":  _sms_ascii(guest.name or "").strip() or "Guest",
-        "{card_number}": str(guest.visual_id or 0).zfill(4),
-        "{card_type}":   (guest.card_type or "Single").title(),
-    }
-    for key, value in values.items():
-        text = text.replace(key, value)
-    return text
-
-
 def build_sms_message(guest, event=None) -> str:
     template = (getattr(event, "sms_template", None) or "").strip()
     if template:
-        return _render_sms_template(template, guest)
+        link = event_site_url(event, guest)
+        if "{rsvp_link}" in template and not link:
+            raise ValueError("The event website is OFF, so the RSVP link would not work. Turn it on in Event Website, then send again.")
+        # Emojis are dropped: a single one makes every SMS part 67 characters instead of 153
+        text = _sms_ascii(render_invite_text(template, guest, link))
+        return "\n".join(line.strip() for line in text.split("\n"))
     weds       = (event.weds_names  if event and event.weds_names  else DEFAULT_WEDS_NAMES) or ""
     day        = (event.event_day   if event and event.event_day   else DEFAULT_EVENT_DAY)  or ""
     date       = (event.event_date  if event and event.event_date  else DEFAULT_EVENT_DATE) or ""
@@ -867,6 +870,21 @@ def event_edit(event_id):
             'sms_template': ev.sms_template or '',
         }
     return render_template('event_form.html', event=ev_data, title='Edit Event')
+
+
+@app.route('/events/<int:event_id>/setup_tmarc', methods=['POST'])
+@admin_required
+def event_setup_tmarc(event_id):
+    with get_db_session() as db:
+        ev = db.get(Event, event_id)
+        if not ev:
+            flash('Event not found.', 'danger')
+            return redirect(url_for('events_list'))
+        tmarc_invite.apply_to(ev)
+        db.commit()
+        session['active_event_id'] = ev.id
+        flash(f'"{ev.name}" is set up as the T-MARC launch and its guest page is on.', 'success')
+    return redirect(url_for('event_edit', event_id=event_id))
 
 
 @app.route('/events/<int:event_id>/switch')
@@ -2788,6 +2806,7 @@ register_extras(
     at_send_sms=at_send_sms,
     at_configured=at_configured,
     apply_card_rules=apply_card_rules,
+    get_guest_card_bytes=get_guest_card_bytes,
 )
 
 if __name__ == "__main__":

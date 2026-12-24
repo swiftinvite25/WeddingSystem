@@ -112,6 +112,19 @@ def event_site_url(event, guest=None) -> str:
         return ""
 
 
+def render_invite_text(template, guest, link="") -> str:
+    """Fill in an event's own invitation wording (used by the SMS and the WhatsApp button)."""
+    text = (template or "").replace("\r\n", "\n").strip()
+    for key, value in {
+        "{guest_name}":  " ".join((guest.name or "").split()) or "Guest",
+        "{card_number}": str(guest.visual_id or 0).zfill(4),
+        "{card_type}":   (guest.card_type or "Single").title(),
+        "{rsvp_link}":   link,
+    }.items():
+        text = text.replace(key, value)
+    return text
+
+
 def _ev_fields(event):
     weds  = (getattr(event, "weds_names", None)  or os.getenv("EVENT_WEDS_NAMES", "the Bride & Groom")) if event else os.getenv("EVENT_WEDS_NAMES", "the Bride & Groom")
     day   = (getattr(event, "event_day", None)   or os.getenv("EVENT_DAY", "")) if event else os.getenv("EVENT_DAY", "")
@@ -768,7 +781,7 @@ def build_statement_pdf(title, date_str, allrows, shown, pending, flt_label, foo
 def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                     upload_to_supabase, delete_from_supabase,
                     login_required, admin_required,
-                    at_send_sms, at_configured,apply_card_rules=None):
+                    at_send_sms, at_configured,apply_card_rules=None, get_guest_card_bytes=None):
 
         # ── Card rules: Single -> Double when the amount reaches the Double minimum ──
     def _rule_candidates(db, ev, basis):
@@ -1190,7 +1203,8 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
 
     # ── Black, White & Gold public site: /w/<slug> ──────────────────────
     def _render_wedding(ev):
-        gname, rsvp = "", None
+        gname, rsvp, card_url = "", None, ""
+        corporate = (getattr(ev, "event_type", None) or "") == "Corporate"
         _g, _s = request.args.get("g", ""), request.args.get("s", "")
         if _sig_ok(_g, _s):
             with get_db_session() as db2:
@@ -1198,11 +1212,16 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                 gname = (_guest.name or "").strip() if _guest else ""
                 if _guest:
                     rsvp = {"g": _g, "s": _s, "status": _guest.rsvp_status or ""}
+                    if corporate and card_cleared(_guest, ev):
+                        card_url = url_for("public_guest_card", slug=ev.slug, g=_g, s=_s)
         dev = bool(app.debug or os.getenv("FLASK_ENV") == "development")
         w = build_wedding(ev, gname, dev, rsvp)
         base = PUBLIC_BASE_URL or request.host_url.rstrip("/")
         w["url"] = f"{base}/w/{ev.slug}"
-        resp = app.make_response(render_template("wedding_bwg.html", w=w))
+        w["card_url"] = card_url
+        w["time"] = getattr(ev, "site_event_time", None) or (w["cer"] or {}).get("time", "")
+        w["story_own"] = getattr(ev, "site_story", None) or ""
+        resp = app.make_response(render_template("corporate_invite.html" if corporate else "wedding_bwg.html", w=w))
         resp.headers["Cache-Control"] = "private, no-store" if gname else "public, max-age=60"
         return resp
 
@@ -1252,6 +1271,44 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             db.commit()
             return jsonify(success=True, status=status)
 
+    # ── Guest's own card, opened with the signed personal link ───────────
+    @app.route("/w/<slug>/card.jpg")
+    def public_guest_card(slug):
+        g, sig = request.args.get("g", ""), request.args.get("s", "")
+        if not _sig_ok(g, sig):
+            return "Not found", 404
+        with get_db_session() as db:
+            ev = db.query(Event).filter_by(slug=slug).first()
+            guest = db.query(Guest).filter_by(qr_code_id=g, event_id=ev.id).first() if ev else None
+            if not guest or not getattr(ev, "site_enabled", False) or not card_cleared(guest, ev):
+                return "Not found", 404
+            data = get_guest_card_bytes(guest, ev) if get_guest_card_bytes else None
+            number = str(guest.visual_id or 0).zfill(4)
+        if not data:
+            return "Card not available", 404
+        resp = app.response_class(data, mimetype="image/jpeg")
+        resp.headers["Cache-Control"] = "private, no-store"
+        if request.args.get("dl"):
+            resp.headers["Content-Disposition"] = f"attachment; filename=invitation-{number}.jpg"
+        return resp
+
+    # ── RSVP received by phone, entered by the team ──────────────────────
+    @app.route("/guests/<int:guest_id>/rsvp", methods=["POST"])
+    @login_required
+    def guest_set_rsvp(guest_id):
+        status = (request.get_json(silent=True) or {}).get("status")
+        if status not in ("attending", "not_attending", ""):
+            return jsonify(success=False, error="Invalid reply"), 400
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            guest = db.query(Guest).filter_by(id=guest_id, event_id=ev.id).first() if ev else None
+            if not guest:
+                return jsonify(success=False, error="Guest not found in the active event"), 404
+            guest.rsvp_status = status or None
+            guest.rsvp_at = now_eat() if status else None
+            db.commit()
+        return jsonify(success=True, status=status)
+
     # ── Personal website links (admin) — SMS no longer carries a link ─────
     @app.route("/guest_links")
     @admin_required
@@ -1260,8 +1317,12 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             ev = get_active_event(db)
             gs = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
             base = PUBLIC_BASE_URL or request.host_url.rstrip("/")
-            rows = [dict(vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "",
+            wording = (getattr(ev, "sms_template", None) or "").strip() or \
+                "Habari {guest_name}, karibu kwenye ukurasa wa mwaliko wako na uthibitishe kuhudhuria: {rsvp_link}"
+            rows = [dict(id=g.id, guest=g, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "",
                          url=f"{base}/e/{ev.slug}?g={g.qr_code_id}&s={_guest_sig(g.qr_code_id)}") for g in gs if ev]
+            for r in rows:
+                r["text"] = render_invite_text(wording, r.pop("guest"), r["url"])
             name = ev.name if ev else "No Event"
             on = bool(ev and getattr(ev, "site_enabled", False))
         return render_template("guest_links.html", rows=rows, event_name=name, site_on=on)

@@ -1,0 +1,60 @@
+# tmarc_invite.py - settings for the T-MARC corporate launch (28 December 2026).
+# Applied to ONE event by the "Set up as T-MARC launch" button on the Edit Event page.
+# The card template, card layout, guests and access keys are never touched.
+
+import json
+
+# One wording for both channels: the WhatsApp button keeps the emojis, the SMS drops them.
+INVITE_TEXT = """Dear {guest_name},
+
+T-MARC Tanzania, in collaboration with the Ministry of Health, cordially invites you to grace its Official Corporate Launch Event, introducing a New Standard of Confidence, Quality & Protection.
+
+📅 Date: Monday, 28th December 2026
+⏰ Time: 6:00 PM – 11:00 PM
+📍 Venue: Four Points by Sheraton (Formerly New Africa Hotel)
+
+👔 Dress Code: Smart Casual
+
+Your presence will be a great honour as we celebrate this remarkable milestone.
+
+Confirm attendance and get your invitation card: {rsvp_link}
+
+We look forward to welcoming you.
+
+RSVP: Janeth Beatus – +255 710 021 742
+
+This invitation is strictly by invitation only.
+
+Guest No.: {card_number}"""
+
+EVENT_FIELDS = {
+    "event_type":      "Corporate",
+    "weds_names":      "T-MARC Tanzania Official Corporate Launch Event",
+    "event_day":       "Monday",
+    "event_date":      "28 December 2026",
+    "event_venue":     "Four Points by Sheraton (Formerly New Africa Hotel)",
+    "site_event_time": "6:00 PM – 11:00 PM",
+    "site_dress_code": "Smart Casual",
+    "site_contact":    "Janeth Beatus +255 710 021 742",
+    "site_story":      ("T-MARC Tanzania, in collaboration with the Ministry of Health, cordially invites you to grace its "
+                        "Official Corporate Launch Event, introducing a New Standard of Confidence, Quality & Protection.\n\n"
+                        "Your presence will be a great honour as we celebrate this remarkable milestone."),
+    "site_enabled":    True,
+    "sms_template":    INVITE_TEXT,
+    # WhatsApp template to be approved by Meta; until then only the SMS and the WhatsApp button work
+    "wa_template_name":     "tmarc_launch_invitation",
+    "wa_template_language": "en",
+    "wa_template_config":   json.dumps({"has_image_header": True, "body_vars": ["guest_name", "card_number"],
+                                        "has_buttons": False}),
+}
+SITE_EXTRA = {"rsvp_deadline": "27 December 2026", "wedding_dt": "2026-12-28T18:00"}
+
+
+def apply_to(event):
+    for key, value in EVENT_FIELDS.items():
+        setattr(event, key, value)
+    try:
+        extra = json.loads(event.site_extra or "{}")
+    except ValueError:
+        extra = {}
+    event.site_extra = json.dumps({**(extra if isinstance(extra, dict) else {}), **SITE_EXTRA})
