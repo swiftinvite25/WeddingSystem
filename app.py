@@ -2307,6 +2307,15 @@ def _send_to_guest(guest, db, send_wa=True, send_sms=True, event=None):
                     sms_status = "sent"
                     messages.append("SMS: sent.")
 
+                elif sms_result and sms_result.get("unconfirmed"):
+                    # Probably delivered: count it as sent so "SMS pending" does not text the guest twice
+                    guest.at_sms_sent = True
+                    guest.at_sms_error = sms_result["error"]
+                    guest.at_sms_sent_at = now
+
+                    sms_status = "unconfirmed"
+                    messages.append(f"SMS: {sms_result['error']}")
+
                 else:
                     err_str = str(
                         (sms_result or {}).get(
@@ -2342,7 +2351,7 @@ def _send_to_guest(guest, db, send_wa=True, send_sms=True, event=None):
     # ── Determine overall result ────────────────────────────────────
     statuses = [wa_status, sms_status]
 
-    sent_count = statuses.count("sent")
+    sent_count = statuses.count("sent") + statuses.count("unconfirmed")
     failed_count = statuses.count("failed") + statuses.count("invalid")
 
     if sent_count and failed_count:
@@ -2483,7 +2492,7 @@ def send_at_sms_single(guest_id):
             return jsonify(success=False, message="Guest not found."), 404
         ev     = get_active_event(db)
         result = _send_to_guest(guest, db, send_wa=False, send_sms=True, event=ev)
-        return jsonify(success=(result["sms"] == "sent"),
+        return jsonify(success=(result["sms"] == "sent"), sms=result["sms"],
                        message=result["message"])
 
 

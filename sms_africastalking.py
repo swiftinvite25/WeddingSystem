@@ -8,7 +8,10 @@ Required environment variables:
 """
 
 import os
+import re
+import json
 import logging
+import requests
 import africastalking
 
 # ---------------------------------------------------------------------------
@@ -53,6 +56,17 @@ def _init():
         logger.info(f"Africa's Talking initialized — username: {username}")
     else:
         logger.error("Africa's Talking credentials missing (AT_USERNAME / AT_API_KEY)")
+
+
+# Accepted by Africa's Talking: 100 Processed, 101 Sent, 102 Queued
+_AT_ACCEPTED_CODES = {"100", "101", "102"}
+
+
+def _unconfirmed(reason) -> dict:
+    """The SMS was handed over but the reply was lost: it has probably gone out, so do not resend blindly."""
+    logger.warning(f"AT send not confirmed: {reason}")
+    return {"success": False, "unconfirmed": True,
+            "error": "Not confirmed: the SMS was probably sent. Check with the guest or in Africa's Talking before sending again."}
 
 
 def is_configured() -> bool:
@@ -102,8 +116,24 @@ def send_sms(phone: str, message: str) -> dict:
                 + ("sandbox mode." if not is_live else "AT_SENDER_ID not set, using shared shortcode.")
             )
 
-        response = sms.send(message, recipients, **kwargs)
+        try:
+            response = sms.send(message, recipients, timeout=(5, 40), **kwargs)
+        except requests.exceptions.ReadTimeout as e:
+            return _unconfirmed(e)
+        except requests.exceptions.ConnectionError as e:
+            if "aborted" in str(e).lower():        # dropped after the request was sent
+                return _unconfirmed(e)
+            raise
         logger.info(f"AT raw response: {response}")
+
+        # The library returns plain text when the reply's content type is not exactly "application/json"
+        if isinstance(response, str):
+            try:
+                response = json.loads(response)
+            except ValueError:
+                return _unconfirmed(response[:200])
+        if not isinstance(response, dict):
+            return _unconfirmed(response)
 
         data            = response.get("SMSMessageData", {})
         recipients_data = data.get("Recipients", [])
@@ -114,7 +144,8 @@ def send_sms(phone: str, message: str) -> dict:
         # ── Recipients list returned (normal path) ────────────────────────
         if recipients_data:
             recipient = recipients_data[0]
-            status    = recipient.get("status", "")
+            status    = str(recipient.get("status", ""))
+            code      = str(recipient.get("statusCode", ""))
             number    = recipient.get("number", "")
             cost      = recipient.get("cost", "")
             msg_id    = recipient.get("messageId", "")
@@ -124,7 +155,7 @@ def send_sms(phone: str, message: str) -> dict:
                 f"cost: {cost} | messageId: {msg_id}"
             )
 
-            if status.lower() == "success":
+            if status.lower() == "success" or code in _AT_ACCEPTED_CODES:
                 return {
                     "success":    True,
                     "message_id": msg_id,
@@ -136,7 +167,7 @@ def send_sms(phone: str, message: str) -> dict:
             return {"success": False, "error": status}
 
         # ── No recipients list — check message summary ────────────────────
-        if "Sent" in message_summary:
+        if "Sent" in message_summary and not re.search(r"Sent to 0\b", message_summary):
             logger.info("AT fallback success via message summary.")
             return {"success": True}
 
