@@ -23,8 +23,6 @@ We look forward to welcoming you.
 
 RSVP: Janeth Beatus – +255 710 021 742
 
-This invitation is strictly by invitation only.
-
 Guest No.: {card_number}"""
 
 EVENT_FIELDS = {
@@ -48,6 +46,12 @@ EVENT_FIELDS = {
                                         "has_buttons": False}),
 }
 SITE_EXTRA = {"rsvp_deadline": "27 December 2026", "wedding_dt": "2026-12-28T18:00"}
+
+
+def whatsapp_text(text):
+    """The card is attached to the WhatsApp message, so the link is only for the reply."""
+    return text.replace("Confirm attendance and get your invitation card:",
+                        "Kindly find your personalized invitation card attached.\n\nConfirm attendance:")
 
 
 def apply_to(event):

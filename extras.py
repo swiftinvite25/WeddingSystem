@@ -20,6 +20,7 @@ from flask import (
 from PIL import Image, ImageOps
 
 from models import Guest, Event, get_db_session, PendingPledge
+from tmarc_invite import whatsapp_text
 
 PUBLIC_BASE_URL = (os.getenv("PUBLIC_BASE_URL") or "").rstrip("/")
 SITE_BUCKET     = os.getenv("SUPABASE_SITE_BUCKET", "event-sites")
@@ -1327,7 +1328,12 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             rows = [dict(id=g.id, guest=g, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "",
                          url=f"{base}/e/{ev.slug}?g={g.qr_code_id}&s={_guest_sig(g.qr_code_id)}") for g in gs if ev]
             for r in rows:
-                r["text"] = render_invite_text(wording, r.pop("guest"), r["url"])
+                guest = r.pop("guest")
+                r["text"] = render_invite_text(wording, guest, r["url"])
+                r["card"] = ""
+                if (ev.event_type or "") == "Corporate" and getattr(ev, "site_enabled", False) and card_cleared(guest, ev):
+                    r["card"] = url_for("public_guest_card", slug=ev.slug, g=guest.qr_code_id, s=_guest_sig(guest.qr_code_id))
+                    r["text"] = whatsapp_text(r["text"])
             name = ev.name if ev else "No Event"
             on = bool(ev and getattr(ev, "site_enabled", False))
         return render_template("guest_links.html", rows=rows, event_name=name, site_on=on)
