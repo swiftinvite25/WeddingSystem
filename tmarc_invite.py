@@ -4,16 +4,16 @@
 
 import json
 
-# One wording for both channels: the WhatsApp button keeps the emojis, the SMS drops them.
+# One wording for both the SMS and the WhatsApp button (no emojis).
 INVITE_TEXT = """Dear {guest_name},
 
 T-MARC Tanzania, in collaboration with the Ministry of Health, cordially invites you to grace its Official Corporate Launch Event, introducing a New Standard of Confidence, Quality & Protection.
 
-📅 Date: Monday, 28th December 2026
-⏰ Time: 6:00 PM – 11:00 PM
-📍 Venue: Four Points by Sheraton (Formerly New Africa Hotel)
+Date: Monday, 28th December 2026
+Time: 6:00 PM – 11:00 PM
+Venue: Four Points by Sheraton (Formerly New Africa Hotel)
 
-👔 Dress Code: Smart Casual
+Dress Code: Smart Casual
 
 Your presence will be a great honour as we celebrate this remarkable milestone.
 

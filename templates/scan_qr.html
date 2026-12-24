@@ -21,7 +21,7 @@
 </style>
 <div class="scan">
   <div class="d-flex justify-content-between align-items-center gap-2">
-    <h2 class="mb-0">Check-in</h2>
+    <h2 class="mb-0">Check-in{% if scan_event %}<br><small class="text-muted fs-6">{{ scan_event }}</small>{% endif %}</h2>
     <div class="d-flex align-items-center gap-2"><div class="live" id="live">…</div><button class="btn btn-sm btn-outline-secondary" id="mute" title="Sound on/off" data-no-lock>🔊</button></div>
   </div>
   <div class="seg"><button id="tabScan" class="on">📷 Scan QR</button><button id="tabNum">✏️ Card number</button></div>
@@ -38,9 +38,22 @@
   <div id="result" aria-live="assertive"></div>
   <h6 class="mt-4 text-uppercase text-muted small">Recent check-ins</h6>
   <div id="log"><div class="text-muted small text-center py-2">No check-ins yet this session</div></div>
+  {% if link %}
+  <details class="card p-3 mt-4" {{ 'open' if link.path }}><summary class="fw-bold">Scan link for the client</summary>
+    <p class="small text-muted mt-2">Anyone with this link can check in guests of <b>{{ link.event }}</b> without logging in. It opens only this screen and stops at the time you choose.</p>
+    {% if link.path %}<p class="mb-2">Works until <b>{{ link.until }}</b></p>
+    <input id="slink" class="form-control mb-2" readonly aria-label="Client scan link">
+    <div class="d-flex gap-2"><button type="button" class="btn btn-success" id="scopy">Copy link</button>
+    <form method="POST" action="{{ url_for('scan_link_save') }}"><button class="btn btn-outline-danger" name="action" value="off">Turn off</button></form></div>
+    <script>(()=>{const i=document.getElementById('slink'),b=document.getElementById('scopy');i.value=location.origin+{{ link.path|tojson }};b.onclick=async()=>{i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Copied'}catch(e){}}})()</script>
+    {% else %}<form method="POST" action="{{ url_for('scan_link_save') }}"><label class="form-label" for="suntil">Stop working at</label>
+    <input id="suntil" type="datetime-local" name="until" class="form-control mb-2" value="{{ link.default }}" required>
+    <button class="btn btn-success">Create link</button></form>{% endif %}
+  </details>{% endif %}
 </div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TOKEN={{ (scan_token or "")|tojson }},H=TOKEN?{"X-Scan-Token":TOKEN}:{};
 let scanner=null,running=false,tab='scan',mute=false,last='',cool=false,pending=null,hideT=null;const log=[];
 const pad=n=>String(n||0).padStart(4,'0');
 function beep(ok){if(mute)return;try{const c=new(window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=ok?880:220;g.gain.value=.12;o.start();o.stop(c.currentTime+(ok?.12:.35))}catch(e){}}
@@ -54,8 +67,8 @@ function outcome(d){const g=d.guest||{};
  addLog(g.name||'?',g.visual_id,!!d.success);stats()}
 function addLog(n,v,ok){log.unshift({n,v,ok,t:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})});if(log.length>15)log.pop();
  $('log').innerHTML=log.map(l=>`<div class="logi"><span><span class="dot" style="background:${l.ok?'#185a3f':'#dc2626'}"></span><b>${esc(l.n)}</b> <span class="text-muted">#${pad(l.v)}</span></span><span class="text-muted">${l.t}</span></div>`).join('')}
-async function stats(){try{const d=await fetch('/scan_stats').then(r=>r.json());$('live').textContent=`👥 ${d.people_in} / ${d.people_allowed} inside`}catch(e){}}
-const post=b=>fetch('/update_status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+async function stats(){try{const d=await fetch('/scan_stats',{headers:H}).then(r=>r.json());if(d.people_in!=null)$('live').textContent=`👥 ${d.people_in} / ${d.people_allowed} inside`}catch(e){}}
+const post=b=>fetch('/update_status',{method:'POST',headers:{'Content-Type':'application/json',...H},body:JSON.stringify(b)}).then(r=>r.json());
 async function checkIn(b){try{outcome(await post(b))}catch(e){show('err','📶','No connection','Please check your internet and try again.')}}
 
 async function checkMany(b,n){let done=0,last=null,ok=null;
@@ -80,7 +93,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else
 
 async function search(){const raw=$('card').value.trim(),n=parseInt(raw,10);if(!raw||isNaN(n)||n<1){$('card').focus();return show('err','❌','Invalid number','Please enter the card number.')}
  const b=$('go');b.disabled=true;b.textContent='…';
- try{const d=await fetch('/lookup_guest?visual_id='+n).then(r=>r.json());
+ try{const d=await fetch('/lookup_guest?visual_id='+n,{headers:H}).then(r=>r.json());
   if(d.found){pending=d.visual_id;const used=d.remaining<=0;
    let extra;
    if(used)extra='<div class="mt-2 fw-bold">⚠️ All entries already used</div>';
@@ -95,7 +108,7 @@ async function search(){const raw=$('card').value.trim(),n=parseInt(raw,10);if(!
     if(!n||n<1||n>d.remaining){$('nIn')&&$('nIn').focus();return alert('Enter a number from 1 to '+d.remaining)}
     document.querySelectorAll('#result button').forEach(x=>x.disabled=true);
     await checkMany({visual_id:pending},n);pending=null;$('card').value='';$('card').focus()})}
-  else show('err','❌','Guest not found',`No guest with card number ${n}`)}
+  else show('err','❌',d.message?'Not allowed':'Guest not found',d.message?esc(d.message):`No guest with card number ${n}`)}
  catch(e){show('err','📶','No connection','Could not reach the server.')}
  b.disabled=false;b.textContent='Search'}
 $('go').onclick=search;$('card').addEventListener('keydown',e=>{if(e.key==='Enter')search()});

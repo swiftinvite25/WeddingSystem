@@ -112,9 +112,14 @@ def event_site_url(event, guest=None) -> str:
         return ""
 
 
+def strip_emojis(text: str) -> str:
+    text = _re.sub("[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]", "", text or "")
+    return "\n".join(line.strip() for line in text.split("\n"))
+
+
 def render_invite_text(template, guest, link="") -> str:
     """Fill in an event's own invitation wording (used by the SMS and the WhatsApp button)."""
-    text = (template or "").replace("\r\n", "\n").strip()
+    text = strip_emojis((template or "").replace("\r\n", "\n")).strip()
     for key, value in {
         "{guest_name}":  " ".join((guest.name or "").split()) or "Guest",
         "{card_number}": str(guest.visual_id or 0).zfill(4),
@@ -781,7 +786,7 @@ def build_statement_pdf(title, date_str, allrows, shown, pending, flt_label, foo
 def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                     upload_to_supabase, delete_from_supabase,
                     login_required, admin_required,
-                    at_send_sms, at_configured,apply_card_rules=None, get_guest_card_bytes=None):
+                    at_send_sms, at_configured,apply_card_rules=None, get_guest_card_bytes=None, scan_access=None):
 
         # ── Card rules: Single -> Double when the amount reaches the Double minimum ──
     def _rule_candidates(db, ev, basis):
@@ -1398,7 +1403,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
 
     # ── Live numbers for the scan screen ────────────────────────────────
     @app.route("/scan_stats")
-    @login_required
+    @(scan_access or login_required)
     def scan_stats():
         with get_db_session() as db:
             ev = get_active_event(db)

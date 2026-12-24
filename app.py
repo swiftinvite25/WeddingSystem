@@ -25,11 +25,13 @@ def fmt_eat(dt, fmt='%H:%M') -> str:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(EAT).strftime(fmt)
 
+import secrets
 from functools import wraps
+from flask import g as flask_g
 from urllib.parse import quote as url_encode
 from whatsapp import send_guest_card
 import tmarc_invite
-from extras import register_extras, render_invite_text, event_site_url, event_site_path, card_cleared, card_status, sms_allowed, recently_sent
+from extras import _wdt, _wextra, _EAT, register_extras, render_invite_text, event_site_url, event_site_path, card_cleared, card_status, sms_allowed, recently_sent
 from sms_africastalking import send_sms as at_send_sms, is_configured as at_configured
 import time
 
@@ -561,6 +563,30 @@ def login_required(f):
     return decorated_function
 
 
+def _scan_link_event_id(token):
+    """Event id for a working client scan link, or None (unknown, expired or turned off)."""
+    if not token:
+        return None
+    with get_db_session() as db:
+        ev = db.query(Event).filter_by(scan_token=token).first()
+        return ev.id if ev and ev.is_active and int(ev.scan_until or 0) > time.time() else None
+
+
+def scan_access(f):
+    """Logged-in staff, or a client scan link (X-Scan-Token header) limited to its own event."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        token = request.headers.get('X-Scan-Token')
+        if not token:
+            return login_required(f)(*args, **kwargs)
+        flask_g.scan_event_id = _scan_link_event_id(token)
+        if not flask_g.scan_event_id:
+            return jsonify(success=False, found=False,
+                           message="This scan link has expired or was turned off."), 403
+        return f(*args, **kwargs)
+    return decorated_function
+
+
 def admin_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -604,6 +630,8 @@ def _seed_default_event(db):
 
 
 def get_active_event(db):
+    if flask_g.get('scan_event_id'):              # client scan link: always its own event
+        return db.get(Event, flask_g.scan_event_id)
     _seed_default_event(db)
     eid = session.get('active_event_id')
     ev  = None
@@ -1255,7 +1283,7 @@ def upload_csv():
 # -------------------- update_status --------------------
 
 @app.route('/update_status', methods=['POST'])
-@login_required
+@scan_access
 def update_status():
     data       = request.get_json() or {}
     qr_code_id = data.get("qr_code_id")
@@ -1270,6 +1298,9 @@ def update_status():
             guest = None
             if qr_code_id:
                 guest = db.query(Guest).filter_by(qr_code_id=qr_code_id).first()
+                if flask_g.get('scan_event_id') and (guest.event_id != eid if guest
+                                               else not str(qr_code_id).startswith(f"EV{eid}-GUEST-")):
+                    return jsonify(success=False, message="This card is not for this event.")
                 if not guest:    # an OLD card whose QR was replaced when the card type changed?
                     m   = _re.match(r"^EV(\d+)-GUEST-(\d+)", str(qr_code_id))
                     cur = (db.query(Guest).filter_by(event_id=int(m.group(1)), visual_id=int(m.group(2))).first()
@@ -1625,7 +1656,55 @@ def regenerate_qr_codes():
 @app.route('/scan_qr')
 @login_required
 def scan_qr():
-    return render_template('scan_qr.html')
+    link = None
+    if session.get('role') == 'admin':
+        with get_db_session() as db:
+            ev = get_active_event(db)
+            if ev:
+                on    = bool(ev.scan_token and int(ev.scan_until or 0) > time.time())
+                start = _wdt(_wextra(ev).get('wedding_dt')) or now_eat()
+                link  = dict(event=ev.name,
+                             path=url_for('client_scan', token=ev.scan_token) if on else '',
+                             until=datetime.fromtimestamp(ev.scan_until, _EAT).strftime('%d %b %Y %H:%M') if on else '',
+                             default=(max(start, now_eat()) + timedelta(days=1)).strftime('%Y-%m-%dT06:00'))
+    return render_template('scan_qr.html', link=link)
+
+
+@app.route('/scan_link', methods=['POST'])
+@admin_required
+def scan_link_save():
+    with get_db_session() as db:
+        ev = get_active_event(db)
+        if not ev:
+            flash('Please create an event first.', 'warning')
+            return redirect(url_for('events_list'))
+        if request.form.get('action') == 'off':
+            ev.scan_token, ev.scan_until = None, 0
+            flash('The client scan link is turned off.', 'success')
+        else:
+            until = _wdt(request.form.get('until'))
+            if not until or until.timestamp() <= time.time():
+                flash('Choose a future date and time for the scan link to stop working.', 'danger')
+                return redirect(url_for('scan_qr'))
+            ev.scan_token, ev.scan_until = secrets.token_urlsafe(18), int(until.timestamp())
+            flash('Client scan link created.', 'success')
+        db.commit()
+    return redirect(url_for('scan_qr'))
+
+
+@app.route('/scan/<token>')
+def client_scan(token):
+    """Check-in screen for the client: no login, one event, expires."""
+    eid = _scan_link_event_id(token)
+    if not eid:
+        return ("<h2 style='font-family:sans-serif;text-align:center;margin:20vh 1rem'>"
+                "This scan link has expired or was turned off.</h2>"), 404
+    with get_db_session() as db:
+        name = db.get(Event, eid).name
+    resp = current_app.make_response(render_template('scan_qr.html', scan_token=token, scan_event=name))
+    resp.headers['Referrer-Policy'] = 'no-referrer'
+    resp.headers['Cache-Control']   = 'private, no-store'
+    return resp
 
 
 # -------------------- delete_guest --------------------
@@ -1881,7 +1960,7 @@ def guest_report_data():
 
 
 @app.route('/lookup_guest')
-@login_required
+@scan_access
 def lookup_guest():
     """Look up a guest by visual_id without checking them in."""
     visual_id = request.args.get('visual_id', '').strip()
@@ -2807,6 +2886,7 @@ register_extras(
     at_configured=at_configured,
     apply_card_rules=apply_card_rules,
     get_guest_card_bytes=get_guest_card_bytes,
+    scan_access=scan_access,
 )
 
 if __name__ == "__main__":

@@ -76,6 +76,8 @@ def _run_migrations(engine):
             
             ("statement_note",    "TEXT"),
             ("sms_template",      "TEXT"),
+            ("scan_token",        "VARCHAR"),
+            ("scan_until",        "INTEGER DEFAULT 0"),
         ]:
             if col_def[0] not in ev_cols:
                 try:
@@ -157,6 +159,10 @@ class Event(Base):
 
     # Per-event invitation SMS wording; empty = the default Swahili invitation
     sms_template = Column(Text, nullable=True)
+
+    # Temporary check-in link for the client (no login): random token + expiry (unix seconds)
+    scan_token = Column(String, nullable=True)
+    scan_until = Column(Integer, default=0)
 
     # Per-event Supabase storage prefix (keeps files separate per event)
     storage_prefix     = Column(String, nullable=True)  # e.g. "paul-grace-2026"
