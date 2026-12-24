@@ -141,7 +141,7 @@
       <textarea name="sms_template" class="form-control" rows="10">{{ event.sms_template if event else '' }}</textarea>
       <div class="form-text">
         {% raw %}Use <code>{guest_name}</code>, <code>{card_number}</code>, <code>{card_type}</code> and <code>{rsvp_link}</code> (needs the Event Website turned on).{% endraw %}
-        SMS leaves out emojis, because they more than double the cost.
+        Put <code>*text*</code> for bold in WhatsApp; the SMS shows it as plain text. Emojis are left out of both.
       </div>
     </div>
   </div>

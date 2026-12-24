@@ -5,15 +5,16 @@
 import json
 
 # One wording for both the SMS and the WhatsApp button (no emojis).
+# *text* is bold in WhatsApp; the SMS drops the asterisks.
 INVITE_TEXT = """Dear {guest_name},
 
 T-MARC Tanzania, in collaboration with the Ministry of Health, cordially invites you to grace its Official Corporate Launch Event, introducing a New Standard of Confidence, Quality & Protection.
 
-Date: Monday, 28th December 2026
-Time: 6:00 PM – 11:00 PM
-Venue: Four Points by Sheraton (Formerly New Africa Hotel)
+*Date: Monday, 28th December 2026*
+*Time: 6:00 PM – 11:00 PM*
+*Venue: Four Points by Sheraton (Formerly New Africa Hotel)*
 
-Dress Code: Smart Casual
+*Dress Code: Smart Casual*
 
 Your presence will be a great honour as we celebrate this remarkable milestone.
 
@@ -23,7 +24,7 @@ We look forward to welcoming you.
 
 RSVP: Janeth Beatus – +255 710 021 742
 
-Guest No.: {card_number}"""
+*Guest No.: {card_number}*"""
 
 EVENT_FIELDS = {
     "event_type":      "Corporate",

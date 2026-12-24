@@ -497,6 +497,7 @@ def build_sms_message(guest, event=None) -> str:
             raise ValueError("The event website is OFF, so the RSVP link would not work. Turn it on in Event Website, then send again.")
         # Emojis are dropped: a single one makes every SMS part 67 characters instead of 153
         text = _sms_ascii(render_invite_text(template, guest, link))
+        text = _re.sub(r"\*([^*\n]+)\*", r"\1", text)      # WhatsApp *bold* marks mean nothing in an SMS
         return "\n".join(line.strip() for line in text.split("\n"))
     weds       = (event.weds_names  if event and event.weds_names  else DEFAULT_WEDS_NAMES) or ""
     day        = (event.event_day   if event and event.event_day   else DEFAULT_EVENT_DAY)  or ""
