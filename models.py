@@ -75,6 +75,7 @@ def _run_migrations(engine):
             ("price_sms",        "INTEGER DEFAULT 0"),
             
             ("statement_note",    "TEXT"),
+            ("sms_template",      "TEXT"),
         ]:
             if col_def[0] not in ev_cols:
                 try:
@@ -153,6 +154,9 @@ class Event(Base):
     at_username  = Column(String, nullable=True)
     at_api_key   = Column(String, nullable=True)
     at_sender_id = Column(String, nullable=True)
+
+    # Per-event invitation SMS wording; empty = the default Swahili invitation
+    sms_template = Column(Text, nullable=True)
 
     # Per-event Supabase storage prefix (keeps files separate per event)
     storage_prefix     = Column(String, nullable=True)  # e.g. "paul-grace-2026"

@@ -475,7 +475,24 @@ EVENT_TYPE_LABELS = {
     "Other":        "SHEREHE",
 }
 
+def _render_sms_template(template, guest) -> str:
+    """Fill in an event's own SMS wording. Emojis are dropped: one emoji makes every part 67 characters instead of 153."""
+    text = _sms_ascii(template.replace("\r\n", "\n"))
+    text = "\n".join(line.strip() for line in text.split("\n")).strip()
+    values = {
+        "{guest_name}":  _sms_ascii(guest.name or "").strip() or "Guest",
+        "{card_number}": str(guest.visual_id or 0).zfill(4),
+        "{card_type}":   (guest.card_type or "Single").title(),
+    }
+    for key, value in values.items():
+        text = text.replace(key, value)
+    return text
+
+
 def build_sms_message(guest, event=None) -> str:
+    template = (getattr(event, "sms_template", None) or "").strip()
+    if template:
+        return _render_sms_template(template, guest)
     weds       = (event.weds_names  if event and event.weds_names  else DEFAULT_WEDS_NAMES) or ""
     day        = (event.event_day   if event and event.event_day   else DEFAULT_EVENT_DAY)  or ""
     date       = (event.event_date  if event and event.event_date  else DEFAULT_EVENT_DATE) or ""
@@ -765,6 +782,7 @@ def event_new():
                 at_username          = request.form.get('at_username','').strip() or None,
                 at_api_key           = request.form.get('at_api_key','').strip() or None,
                 at_sender_id         = request.form.get('at_sender_id','').strip() or None,
+                sms_template         = request.form.get('sms_template','').strip() or None,
                 storage_prefix       = slug,
                 is_active            = True,
                 created_at           = now_eat(),
@@ -797,6 +815,12 @@ def event_edit(event_id):
             flash('Event not found.', 'danger')
             return redirect(url_for('events_list'))
         if request.method == 'POST':
+            # The "Save Layout JSON" form posts only the layout: do not blank every other setting
+            if 'name' not in request.form:
+                ev.card_layout_config = request.form.get('card_layout_config', '').strip() or ev.card_layout_config
+                db.commit()
+                flash(f'Card layout for "{ev.name}" saved.', 'success')
+                return redirect(url_for('event_edit', event_id=event_id))
             ev.name                 = request.form.get('name', ev.name).strip()
             ev.event_type           = request.form.get('event_type', ev.event_type or 'Wedding').strip()
             ev.weds_names           = request.form.get('weds_names', '').strip()
@@ -811,6 +835,7 @@ def event_edit(event_id):
             ev.at_username          = request.form.get('at_username','').strip() or None
             ev.at_api_key           = request.form.get('at_api_key','').strip() or None
             ev.at_sender_id         = request.form.get('at_sender_id','').strip() or None
+            ev.sms_template         = request.form.get('sms_template','').strip() or None
             # Only update layout if the form actually submitted one — never blank it out
             submitted_layout = request.form.get('card_layout_config', '').strip()
             ev.card_layout_config = submitted_layout if submitted_layout else ev.card_layout_config
@@ -839,6 +864,7 @@ def event_edit(event_id):
             'at_username': ev.at_username or '',
             'at_api_key': ev.at_api_key or '',
             'at_sender_id': ev.at_sender_id or '',
+            'sms_template': ev.sms_template or '',
         }
     return render_template('event_form.html', event=ev_data, title='Edit Event')
 
