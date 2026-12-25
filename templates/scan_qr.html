@@ -54,6 +54,7 @@
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TOKEN={{ (scan_token or "")|tojson }},H=TOKEN?{"X-Scan-Token":TOKEN}:{};
+const REPS={{ (reps or false)|tojson }};
 let scanner=null,running=false,tab='scan',mute=false,last='',cool=false,pending=null,hideT=null;const log=[];
 const pad=n=>String(n||0).padStart(4,'0');
 function beep(ok){if(mute)return;try{const c=new(window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=ok?880:220;g.gain.value=.12;o.start();o.stop(c.currentTime+(ok?.12:.35))}catch(e){}}
@@ -64,9 +65,20 @@ function outcome(d){const g=d.guest||{};
  if(d.success){const r=g.remaining_entries??'—';beep(true);buzz(true);show('ok','✅',g.name||'Guest',`${esc((g.card_type||'').toUpperCase())} · <b>#${pad(g.visual_id)}</b>`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`)}
  else if(d.already_entered){beep(false);buzz(false);show('warn','⚠️','Already fully checked in',`${esc(g.name||'')} — all entries used`)}
  else{beep(false);buzz(false);show('err','❌','Not allowed',esc(d.message||'Unknown error'))}
+ if(d.success||d.already_entered)repBtn(g.visual_id,g.rep_name,g.rep_phone);
  addLog(g.name||'?',g.visual_id,!!d.success);stats()}
 function addLog(n,v,ok){log.unshift({n,v,ok,t:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})});if(log.length>15)log.pop();
  $('log').innerHTML=log.map(l=>`<div class="logi"><span><span class="dot" style="background:${l.ok?'#185a3f':'#dc2626'}"></span><b>${esc(l.n)}</b> <span class="text-muted">#${pad(l.v)}</span></span><span class="text-muted">${l.t}</span></div>`).join('')}
+// Corporate events: someone else may come in the guest's place
+function repBtn(vid,name,phone){if(!REPS||!vid)return;const b=document.createElement('button');b.className='btn btn-outline-success big';b.textContent=name?'Representative: '+name+' (change)':'A representative came instead';
+ b.onclick=()=>{clearTimeout(hideT);const f=document.createElement('form');f.className='mt-2';
+  f.innerHTML='<label class="form-label mb-0 mt-2" for="repN">Representative\'s full name</label><input id="repN" class="form-control" maxlength="120" autocomplete="off"><label class="form-label mb-0 mt-2" for="repP">Phone number</label><input id="repP" class="form-control" type="tel" maxlength="30" autocomplete="off"><button class="btn btn-success big">Save representative</button><div class="ds mt-2" role="status"></div>';
+  const [n,p]=f.querySelectorAll('input'),s=f.querySelector('button'),m=f.querySelector('[role=status]');n.value=name||'';p.value=phone||'';b.replaceWith(f);n.focus();
+  f.onsubmit=async e=>{e.preventDefault();if(!n.value.trim()&&!name){m.textContent='Enter the name first.';return n.focus()}s.disabled=true;
+   try{const d=await fetch('/representative',{method:'POST',headers:{'Content-Type':'application/json',...H},body:JSON.stringify({visual_id:vid,name:n.value,phone:p.value})}).then(r=>r.json());
+    if(!d.success)throw new Error(d.message);const t=document.createElement('div');t.className='ds mt-2 fw-bold';t.textContent=d.name?'Saved: '+d.name+' came instead.':'Representative removed.';f.replaceWith(t)}
+   catch(x){m.textContent='Not saved. '+(x.message||'Check the internet and try again.');s.disabled=false}}};
+ $('result').querySelector('.res > div:last-child').appendChild(b)}
 async function stats(){try{const d=await fetch('/scan_stats',{headers:H}).then(r=>r.json());if(d.people_in!=null)$('live').textContent=`👥 ${d.people_in} / ${d.people_allowed} inside`}catch(e){}}
 const post=b=>fetch('/update_status',{method:'POST',headers:{'Content-Type':'application/json',...H},body:JSON.stringify(b)}).then(r=>r.json());
 async function checkIn(b){try{outcome(await post(b))}catch(e){show('err','📶','No connection','Please check your internet and try again.')}}
@@ -77,6 +89,7 @@ async function checkMany(b,n){let done=0,last=null,ok=null;
  if(!done)return outcome(last);
  const g=ok.guest||{},r=g.remaining_entries??'—';beep(true);buzz(true);
  show(done<n?'warn':'ok',done<n?'⚠️':'✅',g.name||'Guest',`${esc((g.card_type||'').toUpperCase())} · <b>#${pad(g.visual_id)}</b><br><b>${done}</b> ${done===1?'person':'people'} checked in${done<n?' (you asked for '+n+': '+esc((last&&last.message)||'limit reached')+')':''}`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`);
+ repBtn(g.visual_id,g.rep_name,g.rep_phone);
  addLog((g.name||'?')+(done>1?' ×'+done:''),g.visual_id,true);stats()}
 function setTab(t){tab=t;$('tabScan').classList.toggle('on',t==='scan');$('tabNum').classList.toggle('on',t==='num');$('pScan').hidden=t!=='scan';$('pNum').hidden=t!=='num';$('result').innerHTML='';
  if(t==='scan')start();else{stop();setTimeout(()=>$('card').focus(),50)}}
@@ -85,7 +98,7 @@ $('mute').onclick=()=>{mute=!mute;$('mute').textContent=mute?'🔇':'🔊'};
 
 function start(){if(running||typeof Html5Qrcode==='undefined')return;scanner=new Html5Qrcode('qr-reader');
  scanner.start({facingMode:'environment'},{fps:10,aspectRatio:1,qrbox:(w,h)=>{const s=Math.floor(Math.min(w,h)*.72);return{width:s,height:s}}},
-  async code=>{if(cool||code===last)return;last=code;cool=true;setTimeout(()=>{cool=false;last=''},3000);await checkIn({qr_code_id:code})},()=>{})
+  async code=>{if(cool||code===last||$('repN'))return;last=code;cool=true;setTimeout(()=>{cool=false;last=''},3000);await checkIn({qr_code_id:code})},()=>{})
  .then(()=>{running=true;$('camHint').textContent="Point the camera at the QR code on the guest's card"})
  .catch(err=>{scanner=null;$('qr-reader').innerHTML=`<div class="p-4 text-center text-white">📷 Camera unavailable.<br><small>${esc(err)}</small><br><button class="btn btn-light mt-3" onclick="document.getElementById('qr-reader').innerHTML='';start()">Try again</button><br><button class="btn btn-link text-white mt-1" onclick="setTab('num')">Use card number instead</button></div>`})}
 function stop(){if(scanner&&running){scanner.stop().then(()=>{running=false;scanner=null}).catch(()=>{})}}
@@ -102,7 +115,7 @@ async function search(){const raw=$('card').value.trim(),n=parseInt(raw,10);if(!
      +(d.remaining>=3?`<div class="d-flex gap-2 mt-2"><input id="nIn" type="number" inputmode="numeric" min="1" max="${d.remaining}" class="form-control" placeholder="How many now?"><button class="btn btn-outline-dark" data-n="custom">Check in</button></div>`:'');
    else extra='<button class="btn btn-success big" data-n="1">✅ Confirm check-in</button>';
    show(used?'warn':'ok','👤',d.name,`${esc((d.card_type||'').toUpperCase())} · <b>#${pad(d.visual_id)}</b><br>${d.checked_in_count}/${d.group_size} entries used · <b>${d.remaining} remaining</b>`,extra);
-   clearTimeout(hideT);
+   clearTimeout(hideT);if(used)repBtn(d.visual_id,d.rep_name,d.rep_phone);
    document.querySelectorAll('#result [data-n]').forEach(btn=>btn.onclick=async()=>{
     const n=btn.dataset.n==='custom'?parseInt($('nIn').value,10):+btn.dataset.n;
     if(!n||n<1||n>d.remaining){$('nIn')&&$('nIn').focus();return alert('Enter a number from 1 to '+d.remaining)}

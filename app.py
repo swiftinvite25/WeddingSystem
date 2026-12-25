@@ -1332,7 +1332,7 @@ def update_status():
                     message="All allowed entries have already checked in.",
                     guest={"visual_id": guest.visual_id, "name": guest.name,
                            "card_type": (guest.card_type or "").title(),
-                           "remaining_entries": 0})
+                           "rep_name": guest.rep_name or "", "rep_phone": guest.rep_phone or "", "remaining_entries": 0})
             guest.checked_in_count = (guest.checked_in_count or 0) + 1
             if guest.checked_in_count >= guest.group_size:
                 guest.has_entered = True
@@ -1342,7 +1342,7 @@ def update_status():
                 success=True, message="Check-in successful.",
                 guest={"visual_id": guest.visual_id, "name": guest.name,
                        "card_type": (guest.card_type or "").title(),
-                       "remaining_entries": guest.group_size - guest.checked_in_count})
+                       "rep_name": guest.rep_name or "", "rep_phone": guest.rep_phone or "", "remaining_entries": guest.group_size - guest.checked_in_count})
         except Exception as e:
             db.rollback()
             current_app.logger.exception(f"Error updating status for {qr_code_id}: {e}")
@@ -1659,6 +1659,9 @@ def regenerate_qr_codes():
 @login_required
 def scan_qr():
     link = None
+    with get_db_session() as db:
+        ev   = get_active_event(db)
+        reps = bool(ev and ev.event_type == 'Corporate')
     if session.get('role') == 'admin':
         with get_db_session() as db:
             ev = get_active_event(db)
@@ -1669,7 +1672,7 @@ def scan_qr():
                              path=url_for('client_scan', token=ev.scan_token) if on else '',
                              until=datetime.fromtimestamp(ev.scan_until, _EAT).strftime('%d %b %Y %H:%M') if on else '',
                              default=(max(start, now_eat()) + timedelta(days=1)).strftime('%Y-%m-%dT06:00'))
-    return render_template('scan_qr.html', link=link)
+    return render_template('scan_qr.html', link=link, reps=reps)
 
 
 @app.route('/scan_link', methods=['POST'])
@@ -1702,8 +1705,9 @@ def client_scan(token):
         return ("<h2 style='font-family:sans-serif;text-align:center;margin:20vh 1rem'>"
                 "This scan link has expired or was turned off.</h2>"), 404
     with get_db_session() as db:
-        name = db.get(Event, eid).name
-    resp = current_app.make_response(render_template('scan_qr.html', scan_token=token, scan_event=name))
+        ev   = db.get(Event, eid)
+        name, reps = ev.name, ev.event_type == 'Corporate'
+    resp = current_app.make_response(render_template('scan_qr.html', scan_token=token, scan_event=name, reps=reps))
     resp.headers['Referrer-Policy'] = 'no-referrer'
     resp.headers['Cache-Control']   = 'private, no-store'
     return resp
@@ -1988,7 +1992,67 @@ def lookup_guest():
             group_size=guest.group_size or 1,
             checked_in_count=guest.checked_in_count or 0,
             remaining=(guest.group_size or 1) - (guest.checked_in_count or 0),
+            rep_name=guest.rep_name or '', rep_phone=guest.rep_phone or '',
         )
+
+
+# -------------------- representatives and attendee list --------------------
+
+@app.route('/representative', methods=['POST'])
+@scan_access
+def save_representative():
+    """Record who came in a guest's place. An empty name removes the representative."""
+    data  = request.get_json(silent=True) or {}
+    name  = " ".join(str(data.get('name') or '').split())[:120]
+    phone = " ".join(str(data.get('phone') or '').split())[:30]
+    try:
+        vid = int(data.get('visual_id'))
+    except (TypeError, ValueError):
+        return jsonify(success=False, message="Missing card number."), 400
+    if phone and not name:
+        return jsonify(success=False, message="Enter the representative's name."), 400
+    with get_db_session() as db:
+        ev    = get_active_event(db)
+        guest = db.query(Guest).filter_by(visual_id=vid, event_id=ev.id).first() if ev else None
+        if not guest:
+            return jsonify(success=False, message="Guest not found."), 404
+        guest.rep_name, guest.rep_phone = name or None, phone or None
+        db.commit()
+    return jsonify(success=True, name=name, phone=phone)
+
+
+@app.route('/attendees.xlsx')
+@admin_required
+def attendees_xlsx():
+    """Everyone who checked in, with the representative's details where one came instead."""
+    with get_db_session() as db:
+        ev     = get_active_event(db)
+        title  = (ev.weds_names or ev.name) if ev else "Event"
+        slug   = ev.slug if ev else "event"
+        guests = db.query(Guest).filter_by(event_id=ev.id if ev else None).order_by(Guest.visual_id).all()
+        rows   = [(str(g.visual_id or 0).zfill(4), g.name or '', g.phone or '',
+                   'Representative' if g.rep_name else 'Guest',
+                   g.rep_name or g.name or '', (g.rep_phone or '') if g.rep_name else (g.phone or ''),
+                   fmt_eat(g.entry_time, '%d %b %Y %H:%M') if g.entry_time else '')
+                  for g in guests if (g.checked_in_count or 0) >= 1]
+    wb = Workbook(); ws = wb.active; ws.title = "Attendees"
+    ws['A1'] = f"Attendees - {title}"; ws['A1'].font = Font(size=14, bold=True)
+    ws['A2'] = f"{len(rows)} cards checked in - generated {fmt_eat(now_eat(), '%d %b %Y %H:%M')}"
+    heads = ["No.", "Card no.", "Invited guest", "Guest phone", "Who came", "Attendee name", "Attendee phone", "Entry time"]
+    for c, h in enumerate(heads, 1):
+        cell = ws.cell(row=4, column=c, value=h)
+        cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", start_color="185A3F")
+    for i, r in enumerate(rows, 1):
+        ws.cell(row=i + 4, column=1, value=i)
+        for c, v in enumerate(r, 2):
+            cell = ws.cell(row=i + 4, column=c, value=v)
+            cell.data_type, cell.number_format = 's', '@'     # text: keeps phone digits, never runs as a formula
+    for col, w in zip("ABCDEFGH", (6, 11, 34, 17, 16, 34, 17, 20)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A5"
+    out = BytesIO(); wb.save(out); out.seek(0)
+    return send_file(out, as_attachment=True, download_name=f"Attendees_{slug}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 @app.route('/guest_report')
 @login_required

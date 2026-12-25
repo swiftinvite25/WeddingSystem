@@ -102,6 +102,8 @@ def _run_migrations(engine):
             ("pledge_amount",        "INTEGER DEFAULT 0"),
             ("paid_amount",          "INTEGER DEFAULT 0"),
             ("card_override",        "BOOLEAN DEFAULT FALSE"),
+            ("rep_name",             "VARCHAR"),
+            ("rep_phone",            "VARCHAR"),
             ("statement_hidden",     "BOOLEAN DEFAULT FALSE"),
         ]:
             if col_def[0] not in guest_cols:
@@ -270,6 +272,10 @@ class Guest(Base):
     paid_amount   = Column(Integer, default=0)
     card_override = Column(Boolean, default=False)  # organiser released the card manually
     statement_hidden = Column(Boolean, default=False)  # left out of the contributions statement PDF
+
+    # Someone who came in the guest's place
+    rep_name  = Column(String, nullable=True)
+    rep_phone = Column(String, nullable=True)
 
     # Relationship
     event = relationship("Event", back_populates="guests")

@@ -1325,7 +1325,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
             base = link_base(ev) or PUBLIC_BASE_URL or request.host_url.rstrip("/")
             wording = (getattr(ev, "sms_template", None) or "").strip() or \
                 "Habari {guest_name}, karibu kwenye ukurasa wa mwaliko wako na uthibitishe kuhudhuria: {rsvp_link}"
-            rows = [dict(id=g.id, guest=g, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "",
+            rows = [dict(id=g.id, guest=g, vid=str(g.visual_id or 0).zfill(4), name=g.name or "", phone=g.phone or "", rsvp=g.rsvp_status or "", rep=g.rep_name or "", rep_phone=g.rep_phone or "",
                          url=f"{base}/e/{ev.slug}?g={g.qr_code_id}&s={_guest_sig(g.qr_code_id)}") for g in gs if ev]
             for r in rows:
                 guest = r.pop("guest")
@@ -1336,7 +1336,7 @@ def register_extras(app, *, get_active_event, now_eat, to_whatsapp_number,
                     r["text"] = whatsapp_text(r["text"])
             name = ev.name if ev else "No Event"
             on = bool(ev and getattr(ev, "site_enabled", False))
-        return render_template("guest_links.html", rows=rows, event_name=name, site_on=on)
+        return render_template("guest_links.html", rows=rows, event_name=name, site_on=on, reps=bool(ev and ev.event_type == "Corporate"))
 
     # ── Report, billing and client PDF ──────────────────────────────────
     def _report_inputs():
