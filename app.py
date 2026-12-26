@@ -2072,37 +2072,85 @@ def corporate_report():
                            now=now_eat().strftime('%d %b %Y, %H:%M'))
 
 
-@app.route('/corporate_report.xlsx')
+# The table on the tracking page: (heading, row key, Excel width, PDF width in mm)
+_TRACKING_COLS = (("No.", None, 6, 10), ("Card no.", 'card', 11, 17), ("Name", 'name', 34, 56), ("Phone", 'phone', 17, 29),
+                  ("Invitation", 'sent', 12, 19), ("Sent on", 'sent_at', 15, 24), ("Reply", 'reply', 13, 21),
+                  ("Replied on", 'reply_at', 15, 24), ("Representative", 'rep', 34, 47), ("Arrived", 'arrived', 15, 24))
+
+
+@app.route('/corporate_report.<fmt>')
 @login_required
-def corporate_report_xlsx():
+def corporate_report_file(fmt):
+    """The full tracking table, with the totals above it, as Excel or PDF."""
+    if fmt not in ('xlsx', 'pdf'):
+        return "Not found", 404
     with get_db_session() as db:
         ev, tiles, rows = _corporate_tracking(db)
         if rows is None:
             return redirect(url_for('guest_report'))
         title, slug = ev.weds_names or ev.name, ev.slug
-    head = lambda cell: (setattr(cell, 'font', Font(bold=True, color="FFFFFF")),
-                         setattr(cell, 'fill', PatternFill("solid", start_color="185A3F")))
-    wb = Workbook(); ws = wb.active; ws.title = "Summary"
-    ws['A1'] = f"Invitation tracking - {title}"; ws['A1'].font = Font(size=14, bold=True)
-    ws['A2'] = f"Generated {now_eat().strftime('%d %b %Y, %H:%M')}"
-    for i, (_k, label, n) in enumerate(tiles, 4):
-        ws.cell(row=i, column=1, value=label); ws.cell(row=i, column=2, value=n).font = Font(bold=True)
-    ws.column_dimensions['A'].width = 26
-    gs = wb.create_sheet("Guests")
-    cols = (("No.", None, 6), ("Card no.", 'card', 11), ("Name", 'name', 34), ("Phone", 'phone', 17),
-            ("Invitation", 'sent', 12), ("Sent on", 'sent_at', 15), ("Reply", 'reply', 13), ("Replied on", 'reply_at', 15),
-            ("Representative", 'rep', 34), ("Arrived", 'arrived', 15))
-    for c, (h, _key, w) in enumerate(cols, 1):
-        head(gs.cell(row=1, column=c, value=h)); gs.column_dimensions[chr(64 + c)].width = w
-    for i, r in enumerate(rows, 1):
-        gs.cell(row=i + 1, column=1, value=i)
-        for c, (_h, key, _w) in enumerate(cols[1:], 2):
-            cell = gs.cell(row=i + 1, column=c, value=r[key])
-            cell.data_type, cell.number_format = 's', '@'
-    gs.freeze_panes = "A2"; gs.auto_filter.ref = f"A1:J{len(rows) + 1}"
-    out = BytesIO(); wb.save(out); out.seek(0)
-    return send_file(out, as_attachment=True, download_name=f"Invitation_tracking_{slug}.xlsx",
-                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    heads = [c[0] for c in _TRACKING_COLS]
+    table = [[i] + [r[c[1]] or ('No' if c[1] == 'arrived' else '') for c in _TRACKING_COLS[1:]] for i, r in enumerate(rows, 1)]
+    stamp = f"Generated {now_eat().strftime('%d %b %Y, %H:%M')}"
+    fname = f"Invitation_tracking_{slug}.{fmt}"
+
+    if fmt == 'xlsx':
+        wb = Workbook(); ws = wb.active; ws.title = "Invitation tracking"
+        ws['A1'] = f"Invitation tracking - {title}"; ws['A1'].font = Font(size=14, bold=True)
+        ws['A2'] = stamp
+        ws['A3'] = "   |   ".join(f"{label}: {n}" for _k, label, n in tiles); ws['A3'].font = Font(bold=True)
+        for c, (h, _key, w, _mm) in enumerate(_TRACKING_COLS, 1):
+            cell = ws.cell(row=5, column=c, value=h)
+            cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", start_color="185A3F")
+            ws.column_dimensions[chr(64 + c)].width = w
+        for y, line in enumerate(table, 6):
+            for c, v in enumerate(line, 1):
+                cell = ws.cell(row=y, column=c, value=v)
+                if c > 1:
+                    cell.data_type, cell.number_format = 's', '@'     # text: keeps digits, never runs as a formula
+        ws.freeze_panes = "A6"; ws.auto_filter.ref = f"A5:J{len(table) + 5}"
+        ws.page_setup.orientation = 'landscape'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.print_title_rows = '5:5'
+        out = BytesIO(); wb.save(out); out.seek(0)
+        return send_file(out, as_attachment=True, download_name=fname,
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import landscape
+    green = colors.HexColor("#185a3f")
+    s_t   = ParagraphStyle('t', fontName='Helvetica-Bold', fontSize=14, leading=18, textColor=green)
+    s_s   = ParagraphStyle('s', fontName='Helvetica', fontSize=9, leading=13, textColor=colors.HexColor("#4b5563"))
+    s_c   = ParagraphStyle('c', fontName='Helvetica', fontSize=8.5, leading=10.5)
+    s_n   = ParagraphStyle('n', parent=s_c, fontName='Helvetica-Bold')
+    s_h   = ParagraphStyle('h', parent=s_n, textColor=colors.white)
+    s_r   = {'Confirmed': ParagraphStyle('y', parent=s_n, textColor=colors.HexColor("#15803d")),
+             'Declined':  ParagraphStyle('d', parent=s_n, textColor=colors.HexColor("#b91c1c"))}
+    s_b   = ParagraphStyle('b', fontName='Helvetica-Bold', fontSize=15, leading=18, alignment=TA_CENTER, textColor=green)
+    s_l   = ParagraphStyle('l', fontName='Helvetica', fontSize=8, leading=10, alignment=TA_CENTER)
+    data  = [[Paragraph(h, s_h) for h in heads]]
+    for line in table:
+        data.append([Paragraph(escape(str(v)), s_n if c == 2 else s_r.get(v, s_c) if c == 6 else s_c)
+                     for c, v in enumerate(line)])
+    grid = Table(data, colWidths=[c[3] * mm for c in _TRACKING_COLS], repeatRows=1)
+    grid.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), green), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                              ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor("#f0f7f4")]),
+                              ('LINEBELOW', (0, 0), (-1, -1), 0.4, colors.HexColor("#d1d5db")),
+                              ('LEFTPADDING', (0, 0), (-1, -1), 4), ('RIGHTPADDING', (0, 0), (-1, -1), 3)]))
+    totals = Table([[Paragraph(str(n), s_b) for _k, _l, n in tiles], [Paragraph(l, s_l) for _k, l, _n in tiles]],
+                   colWidths=[271 / len(tiles) * mm] * len(tiles))
+    totals.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#d1d5db")),
+                                ('LINEAFTER', (0, 0), (-2, -1), 0.5, colors.HexColor("#d1d5db"))]))
+
+    def footer(canvas, doc):
+        canvas.setFont('Helvetica', 8); canvas.setFillColor(colors.grey)
+        canvas.drawRightString(landscape(A4)[0] - 13*mm, 8*mm, f"Page {doc.page}")
+    out = BytesIO()
+    SimpleDocTemplate(out, pagesize=landscape(A4), leftMargin=13*mm, rightMargin=13*mm, topMargin=13*mm, bottomMargin=15*mm,
+                      title=f"Invitation tracking - {title}").build(
+        [Paragraph(escape(f"Invitation tracking - {title}"), s_t), Paragraph(stamp, s_s), Spacer(1, 3*mm), totals,
+         Spacer(1, 5*mm), grid], onFirstPage=footer, onLaterPages=footer)
+    out.seek(0)
+    return send_file(out, as_attachment=True, download_name=fname, mimetype='application/pdf')
 
 
 @app.route('/attendees.xlsx')
