@@ -32,7 +32,7 @@
   </div>
 
   <!-- CARD TYPE -->
-  <div class="mb-3">
+  <div class="mb-3"{% if corporate %} hidden{% endif %}>
     <label for="card_type" class="form-label">Card Type</label>
     <select class="form-control" id="card_type" name="card_type" required>
         <option value="single" {% if guest.card_type == 'single' %}selected{% endif %}>Single</option>

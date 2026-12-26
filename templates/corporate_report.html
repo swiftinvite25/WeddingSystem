@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set title = "Invitation tracking" %}
+{% block content %}
+<style>
+.cr .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.6rem;margin:1rem 0}
+.cr .tiles button{background:#fff;border:1px solid #d1d5db;border-radius:12px;padding:.8rem .9rem;text-align:left;min-height:84px;color:#374151}
+.cr .tiles button b{display:block;font-size:1.7rem;line-height:1.15;color:#185a3f}
+.cr .tiles button[aria-pressed=true]{border-color:#185a3f;box-shadow:0 0 0 2px #185a3f}
+</style>
+<div class="cr">
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+  <div><h2 class="mb-0">Invitation tracking</h2><div class="text-muted small">{{ event_name }} · {{ now }}</div></div>
+  <div class="d-flex flex-wrap gap-2"><a class="btn btn-success" href="{{ url_for('corporate_report_xlsx') }}">Download Excel</a>
+  {% if session.get('role') == 'admin' %}<a class="btn btn-outline-success" href="{{ url_for('attendees_xlsx') }}">Attendee list</a>{% endif %}</div>
+</div>
+<div class="tiles">
+{% for key, label, n in tiles %}<button type="button" data-f="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}"><b>{{ n }}</b>{{ label }}</button>
+{% endfor %}</div>
+<p class="text-muted small">Press a box to see only those guests. "Sent" means the invitation SMS was sent. WhatsApp messages you send by hand are not counted.</p>
+<input id="q" type="search" class="form-control mb-2" placeholder="Search name or phone" aria-label="Search name or phone">
+<p id="n" class="small fw-bold mb-2" role="status"></p>
+<div class="table-responsive bg-white rounded shadow-sm cards-wrap"><table class="table align-middle mb-0 table-cards">
+<thead class="table-light"><tr><th>Card no.</th><th>Name</th><th>Phone</th><th>Invitation</th><th>Reply</th><th>Representative</th><th>Arrived</th></tr></thead><tbody>
+{% for r in rows %}<tr data-k="{{ r.tags }}" data-s="{{ (r.name ~ ' ' ~ r.phone)|lower }}">
+<td data-label="Card no.">{{ r.card }}</td><td class="cell-title fw-semibold">{{ r.name }}</td>
+<td data-label="Phone"><a href="tel:+{{ to_whatsapp_number(r.phone) }}">{{ r.phone }}</a></td>
+<td data-label="Invitation"><span>{{ r.sent }}{% if r.sent_at %}<br><small class="text-muted">{{ r.sent_at }}</small>{% endif %}</span></td>
+<td data-label="Reply"><span><span class="badge {{ {'Confirmed':'bg-success','Declined':'bg-danger'}.get(r.reply, 'bg-secondary') }}">{{ r.reply }}</span>{% if r.reply_at %}<br><small class="text-muted">{{ r.reply_at }}</small>{% endif %}</span></td>
+<td data-label="Representative">{{ r.rep or '-' }}</td><td data-label="Arrived">{{ r.arrived or 'No' }}</td></tr>
+{% else %}<tr><td colspan="7" class="text-center text-muted py-4">No guests yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<script>
+(()=>{const q=document.getElementById('q'),n=document.getElementById('n'),bs=[...document.querySelectorAll('.tiles button')],rs=[...document.querySelectorAll('.cr tbody tr[data-k]')];let f='all';
+function show(){let c=0;const v=q.value.trim().toLowerCase();rs.forEach(r=>{const on=r.dataset.k.split(' ').includes(f)&&r.dataset.s.includes(v);r.style.display=on?'':'none';if(on)c++});n.textContent=c+(c===1?' guest shown':' guests shown')}
+bs.forEach(b=>b.onclick=()=>{f=b.dataset.f;bs.forEach(x=>x.setAttribute('aria-pressed',x===b));show()});q.oninput=show;show()})();
+</script>
+{% endblock %}

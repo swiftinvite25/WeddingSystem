@@ -45,7 +45,7 @@
   <ul class="list-group mb-3">
     {% for a in added %}
     <li class="list-group-item small"><strong>{{ a.card }} · {{ a.name or '(no name)' }}</strong>
-      <span class="text-muted">· {{ a.phone }} · {{ a.card_type }}</span>
+      <span class="text-muted">· {{ a.phone }}{% if not corporate %} · {{ a.card_type }}{% endif %}</span>
       {% if a.pledge or a.paid %}<br>Pledge {{ '{:,}'.format(a.pledge) }} · Paid {{ '{:,}'.format(a.paid) }}{% endif %}</li>
     {% endfor %}
   </ul>

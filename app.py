@@ -164,6 +164,7 @@ def inject_events():
             return {
                 'active_event_name': ev.name if ev else 'No Event',
                 'all_events':        all_evs,
+                'corporate':         bool(ev and ev.event_type == 'Corporate'),
             }
     except Exception:
         return {}
@@ -1483,7 +1484,11 @@ def export_guests_simple():
             for g in guests
         ]
 
+        corp = bool(ev and ev.event_type == 'Corporate')
+
     headers = ['Card Number', 'Name', 'Phone Number', 'Card Type']
+    if corp:                                  # no single/double for corporate events
+        headers, rows = headers[:3], [r[:3] for r in rows]
 
     if fmt == 'csv':
         si = StringIO()
@@ -1509,7 +1514,7 @@ def export_guests_simple():
     S_SUB   = ParagraphStyle('sub',   fontSize=9,  textColor=colors.grey,
                               alignment=TA_CENTER, spaceAfter=12)
 
-    col_widths = [30*mm, 70*mm, 45*mm, 30*mm]
+    col_widths = [30*mm, 70*mm, 45*mm, 30*mm][:len(headers)]
     table_data = [headers] + list(rows)
 
     t = Table(table_data, colWidths=col_widths, repeatRows=1)
@@ -2021,6 +2026,85 @@ def save_representative():
     return jsonify(success=True, name=name, phone=phone)
 
 
+def _is_tester(guest) -> bool:
+    """The team's own test guest (named TESTER) is left out of corporate reports."""
+    return (guest.name or '').strip().lower().split(' ')[0] == 'tester'
+
+
+def _corporate_tracking(db):
+    """(event, tiles, rows) for the active corporate event, or (event, None, None) for any other event."""
+    ev = get_active_event(db)
+    if not ev or ev.event_type != 'Corporate':
+        return ev, None, None
+    rows = []
+    for g in db.query(Guest).filter_by(event_id=ev.id).order_by(Guest.visual_id).all():
+        if _is_tester(g):
+            continue
+        sent    = bool(g.at_sms_sent or g.whatsapp_sent)
+        failed  = not sent and bool(g.at_sms_error or g.whatsapp_error)
+        sent_at = (g.at_sms_sent_at if g.at_sms_sent else g.whatsapp_sent_at) if sent else None
+        reply   = {'attending': 'Confirmed', 'not_attending': 'Declined'}.get(g.rsvp_status, 'No reply')
+        came    = (g.checked_in_count or 0) >= 1
+        rows.append(dict(
+            card=str(g.visual_id or 0).zfill(4), name=g.name or '', phone=g.phone or '',
+            sent='Sent' if sent else ('Failed' if failed else 'Not sent'),
+            sent_at=fmt_eat(sent_at, '%d %b %H:%M') if sent_at else '',
+            reply=reply, reply_at=fmt_eat(g.rsvp_at, '%d %b %H:%M') if g.rsvp_at and g.rsvp_status else '',
+            rep=', '.join(x for x in (g.rep_name, g.rep_phone) if x),
+            arrived=(fmt_eat(g.entry_time, '%d %b %H:%M') if g.entry_time else 'Yes') if came else '',
+            tags=' '.join(['all', 'sent' if sent else 'unsent',
+                           {'Confirmed': 'yes', 'Declined': 'no'}.get(reply, 'none')] + (['in'] if came else []))))
+    tiles = [(k, label, sum(1 for r in rows if k in r['tags'].split())) for k, label in (
+        ('all', 'Invited guests'), ('sent', 'Invitations sent'), ('unsent', 'Not sent yet'),
+        ('yes', 'Confirmed'), ('no', 'Declined'), ('none', 'No reply yet'), ('in', 'Arrived'))]
+    return ev, tiles, rows
+
+
+@app.route('/corporate_report')
+@login_required
+def corporate_report():
+    with get_db_session() as db:
+        ev, tiles, rows = _corporate_tracking(db)
+        if rows is None:
+            return redirect(url_for('guest_report'))
+        name = ev.weds_names or ev.name
+    return render_template('corporate_report.html', event_name=name, tiles=tiles, rows=rows,
+                           now=now_eat().strftime('%d %b %Y, %H:%M'))
+
+
+@app.route('/corporate_report.xlsx')
+@login_required
+def corporate_report_xlsx():
+    with get_db_session() as db:
+        ev, tiles, rows = _corporate_tracking(db)
+        if rows is None:
+            return redirect(url_for('guest_report'))
+        title, slug = ev.weds_names or ev.name, ev.slug
+    head = lambda cell: (setattr(cell, 'font', Font(bold=True, color="FFFFFF")),
+                         setattr(cell, 'fill', PatternFill("solid", start_color="185A3F")))
+    wb = Workbook(); ws = wb.active; ws.title = "Summary"
+    ws['A1'] = f"Invitation tracking - {title}"; ws['A1'].font = Font(size=14, bold=True)
+    ws['A2'] = f"Generated {now_eat().strftime('%d %b %Y, %H:%M')}"
+    for i, (_k, label, n) in enumerate(tiles, 4):
+        ws.cell(row=i, column=1, value=label); ws.cell(row=i, column=2, value=n).font = Font(bold=True)
+    ws.column_dimensions['A'].width = 26
+    gs = wb.create_sheet("Guests")
+    cols = (("No.", None, 6), ("Card no.", 'card', 11), ("Name", 'name', 34), ("Phone", 'phone', 17),
+            ("Invitation", 'sent', 12), ("Sent on", 'sent_at', 15), ("Reply", 'reply', 13), ("Replied on", 'reply_at', 15),
+            ("Representative", 'rep', 34), ("Arrived", 'arrived', 15))
+    for c, (h, _key, w) in enumerate(cols, 1):
+        head(gs.cell(row=1, column=c, value=h)); gs.column_dimensions[chr(64 + c)].width = w
+    for i, r in enumerate(rows, 1):
+        gs.cell(row=i + 1, column=1, value=i)
+        for c, (_h, key, _w) in enumerate(cols[1:], 2):
+            cell = gs.cell(row=i + 1, column=c, value=r[key])
+            cell.data_type, cell.number_format = 's', '@'
+    gs.freeze_panes = "A2"; gs.auto_filter.ref = f"A1:J{len(rows) + 1}"
+    out = BytesIO(); wb.save(out); out.seek(0)
+    return send_file(out, as_attachment=True, download_name=f"Invitation_tracking_{slug}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @app.route('/attendees.xlsx')
 @admin_required
 def attendees_xlsx():
@@ -2034,7 +2118,7 @@ def attendees_xlsx():
                    'Representative' if g.rep_name else 'Guest',
                    g.rep_name or g.name or '', (g.rep_phone or '') if g.rep_name else (g.phone or ''),
                    fmt_eat(g.entry_time, '%d %b %Y %H:%M') if g.entry_time else '')
-                  for g in guests if (g.checked_in_count or 0) >= 1]
+                  for g in guests if (g.checked_in_count or 0) >= 1 and not _is_tester(g)]
     wb = Workbook(); ws = wb.active; ws.title = "Attendees"
     ws['A1'] = f"Attendees - {title}"; ws['A1'].font = Font(size=14, bold=True)
     ws['A2'] = f"{len(rows)} cards checked in - generated {fmt_eat(now_eat(), '%d %b %Y %H:%M')}"

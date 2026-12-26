@@ -19,7 +19,7 @@
     <div class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">More</button>
       <ul class="dropdown-menu dropdown-menu-end">
-        <li><a class="dropdown-item" href="{{ url_for('guest_report') }}">Reports</a></li>
+        <li><a class="dropdown-item" href="{{ url_for('corporate_report' if corporate else 'guest_report') }}">Reports</a></li>
         <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='pdf') }}">Export guest list (PDF)</a></li>
         <li><a class="dropdown-item" href="{{ url_for('export_guests_simple', format='csv') }}">Export guest list (CSV)</a></li>
         <li><a class="dropdown-item" href="{{ url_for('download_all_cards') }}">Download all cards (ZIP)</a></li>
@@ -42,7 +42,7 @@
 <div class="table-responsive bg-white rounded shadow-sm cards-wrap">
 <table class="table table-hover align-middle mb-0 table-cards" id="guestTable">
   <thead class="table-light"><tr>
-    <th>#</th><th>Name</th><th>Phone</th><th>Card</th>
+    <th>#</th><th>Name</th><th>Phone</th>{% if not corporate %}<th>Card</th>{% endif %}
     {% if show_money %}<th class="text-end">Pledge</th><th class="text-end">Paid</th><th class="text-end">Balance</th><th>Card status</th>{% endif %}
     <th>RSVP</th><th>Entered</th><th>Actions</th></tr></thead>
   <tbody>
@@ -52,7 +52,7 @@
       <td data-label="Card no.">{{ guest.visual_id or 'N/A' }}</td>
       <td class="fw-semibold cell-title">{{ guest.name }}</td>
       <td data-label="Phone">{{ guest.phone }}{% if not sms_ok(guest.phone) %} <span class="badge bg-danger" title="Not a Tanzanian mobile number: SMS will not be sent">⚠ no SMS</span>{% endif %}</td>
-      <td data-label="Card type">{{ (guest.card_type or '')|capitalize }}</td>
+      {% if not corporate %}<td data-label="Card type">{{ (guest.card_type or '')|capitalize }}</td>{% endif %}
       {% if show_money %}
       <td class="text-end" data-label="Pledge">{{ '{:,}'.format(pl) }}</td><td class="text-end" data-label="Paid">{{ '{:,}'.format(pd) }}</td>
       <td data-label="Balance" class="text-end {{ 'text-danger' if pl > pd else 'text-success' if pl > 0 }}">{{ '{:,}'.format([pl - pd, 0]|max) }}</td>

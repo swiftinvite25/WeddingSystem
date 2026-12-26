@@ -54,7 +54,7 @@
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TOKEN={{ (scan_token or "")|tojson }},H=TOKEN?{"X-Scan-Token":TOKEN}:{};
-const REPS={{ (reps or false)|tojson }};
+const REPS={{ (reps or false)|tojson }},ctype=x=>REPS?'':esc((x.card_type||'').toUpperCase())+' · ';
 let scanner=null,running=false,tab='scan',mute=false,last='',cool=false,pending=null,hideT=null;const log=[];
 const pad=n=>String(n||0).padStart(4,'0');
 function beep(ok){if(mute)return;try{const c=new(window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=ok?880:220;g.gain.value=.12;o.start();o.stop(c.currentTime+(ok?.12:.35))}catch(e){}}
@@ -62,7 +62,7 @@ const buzz=ok=>navigator.vibrate&&navigator.vibrate(ok?60:[120,60,120]);
 function show(type,icon,name,lines,extra=''){$('result').innerHTML=`<div class="res ${type}"><div class="ic">${icon}</div><div><div class="nm">${esc(name)}</div><div class="ds">${lines}</div>${extra}</div></div>`;
  clearTimeout(hideT);hideT=setTimeout(()=>$('result').innerHTML='',8000);$('result').scrollIntoView({block:'nearest',behavior:'smooth'})}
 function outcome(d){const g=d.guest||{};
- if(d.success){const r=g.remaining_entries??'—';beep(true);buzz(true);show('ok','✅',g.name||'Guest',`${esc((g.card_type||'').toUpperCase())} · <b>#${pad(g.visual_id)}</b>`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`)}
+ if(d.success){const r=g.remaining_entries??'—';beep(true);buzz(true);show('ok','✅',g.name||'Guest',`${ctype(g)}<b>#${pad(g.visual_id)}</b>`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`)}
  else if(d.already_entered){beep(false);buzz(false);show('warn','⚠️','Already fully checked in',`${esc(g.name||'')} — all entries used`)}
  else{beep(false);buzz(false);show('err','❌','Not allowed',esc(d.message||'Unknown error'))}
  if(d.success||d.already_entered)repBtn(g.visual_id,g.rep_name,g.rep_phone);
@@ -88,7 +88,7 @@ async function checkMany(b,n){let done=0,last=null,ok=null;
  catch(e){return show('err','📶','No connection',`${done} of ${n} were saved. Search the guest again to see the exact count.`)}
  if(!done)return outcome(last);
  const g=ok.guest||{},r=g.remaining_entries??'—';beep(true);buzz(true);
- show(done<n?'warn':'ok',done<n?'⚠️':'✅',g.name||'Guest',`${esc((g.card_type||'').toUpperCase())} · <b>#${pad(g.visual_id)}</b><br><b>${done}</b> ${done===1?'person':'people'} checked in${done<n?' (you asked for '+n+': '+esc((last&&last.message)||'limit reached')+')':''}`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`);
+ show(done<n?'warn':'ok',done<n?'⚠️':'✅',g.name||'Guest',`${ctype(g)}<b>#${pad(g.visual_id)}</b><br><b>${done}</b> ${done===1?'person':'people'} checked in${done<n?' (you asked for '+n+': '+esc((last&&last.message)||'limit reached')+')':''}`,`<span class="rem">${r} ${r===1?'entry':'entries'} remaining</span>`);
  repBtn(g.visual_id,g.rep_name,g.rep_phone);
  addLog((g.name||'?')+(done>1?' ×'+done:''),g.visual_id,true);stats()}
 function setTab(t){tab=t;$('tabScan').classList.toggle('on',t==='scan');$('tabNum').classList.toggle('on',t==='num');$('pScan').hidden=t!=='scan';$('pNum').hidden=t!=='num';$('result').innerHTML='';
@@ -114,7 +114,7 @@ async function search(){const raw=$('card').value.trim(),n=parseInt(raw,10);if(!
      <button class="btn btn-outline-success big" data-n="1" style="margin-top:.5rem">👤 Only 1 now (${d.remaining===2?'the other comes':'the others come'} later)</button>`
      +(d.remaining>=3?`<div class="d-flex gap-2 mt-2"><input id="nIn" type="number" inputmode="numeric" min="1" max="${d.remaining}" class="form-control" placeholder="How many now?"><button class="btn btn-outline-dark" data-n="custom">Check in</button></div>`:'');
    else extra='<button class="btn btn-success big" data-n="1">✅ Confirm check-in</button>';
-   show(used?'warn':'ok','👤',d.name,`${esc((d.card_type||'').toUpperCase())} · <b>#${pad(d.visual_id)}</b><br>${d.checked_in_count}/${d.group_size} entries used · <b>${d.remaining} remaining</b>`,extra);
+   show(used?'warn':'ok','👤',d.name,`${ctype(d)}<b>#${pad(d.visual_id)}</b><br>${d.checked_in_count}/${d.group_size} entries used · <b>${d.remaining} remaining</b>`,extra);
    clearTimeout(hideT);if(used)repBtn(d.visual_id,d.rep_name,d.rep_phone);
    document.querySelectorAll('#result [data-n]').forEach(btn=>btn.onclick=async()=>{
     const n=btn.dataset.n==='custom'?parseInt($('nIn').value,10):+btn.dataset.n;

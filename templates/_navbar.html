@@ -2,7 +2,10 @@
 {% set ep = request.endpoint or '' %}{% set admin = session.get('role') == 'admin' %}{% set aid = session.get('active_event_id') %}
 
 {# Reports list: written ONCE, used by the top menu and by the phone bottom bar #}
-{% macro report_items(is_admin) %}
+{% macro report_items(is_admin, corporate) %}
+  {% if corporate %}<li><a class="dropdown-item fw-bold font-weight-bold" href="{{ url_for('corporate_report') }}">Invitation tracking</a></li>
+  {% if is_admin %}<li><a class="dropdown-item" href="{{ url_for('attendees_xlsx') }}">Attendee list (Excel)</a></li>{% endif %}
+  <li><hr class="dropdown-divider"></li>{% endif %}
   <li><a class="dropdown-item" href="{{ url_for('guest_report') }}">Live guest report</a></li>
   {% if is_admin %}<li><a class="dropdown-item fw-bold font-weight-bold" href="{{ url_for('billing_page') }}">Billing &amp; invoice message</a></li>{% endif %}
   <li><hr class="dropdown-divider"></li>
@@ -59,8 +62,8 @@
         <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'scan_qr' }}" href="{{ url_for('scan_qr') }}">Scan QR</a></li>
 
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['guest_report','billing_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Reports</a>
-          <ul class="dropdown-menu">{{ report_items(admin) }}</ul>
+          <a class="nav-link dropdown-toggle {{ 'active' if ep in ['guest_report','billing_page','corporate_report'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">Reports</a>
+          <ul class="dropdown-menu">{{ report_items(admin, corporate) }}</ul>
         </li>
       </ul>
 
@@ -112,8 +115,8 @@
   <a class="si-tab {{ 'on' if ep == 'send_cards' }}" href="{{ url_for('send_cards') }}"><i class="bi bi-send"></i><span>Send</span></a>
   <a class="si-tab {{ 'on' if ep == 'scan_qr' }}" href="{{ url_for('scan_qr') }}"><i class="bi bi-qr-code-scan"></i><span>Scan</span></a>
   <div class="dropup">
-    <a class="si-tab {{ 'on' if ep in ['guest_report','billing_page'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false"><i class="bi bi-bar-chart"></i><span>Reports</span></a>
-    <ul class="dropdown-menu dropdown-menu-end dropdown-menu-right">{{ report_items(admin) }}</ul>
+    <a class="si-tab {{ 'on' if ep in ['guest_report','billing_page','corporate_report'] }}" href="#" role="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false"><i class="bi bi-bar-chart"></i><span>Reports</span></a>
+    <ul class="dropdown-menu dropdown-menu-end dropdown-menu-right">{{ report_items(admin, corporate) }}</ul>
   </div>
 </div>
 {% endif %}

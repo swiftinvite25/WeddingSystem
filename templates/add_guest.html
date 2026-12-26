@@ -3,7 +3,7 @@
 {% block content %}
 {% if dup %}
 <div class="alert alert-warning mx-auto" style="max-width:560px"><div class="fw-bold mb-1">⚠️ Not added — this phone number is already in this event</div>
-  <div><b>{{ dup.name }}</b> · card <b>{{ dup.card }}</b> · {{ dup.card_type }}<br><span class="text-muted small">{{ dup.phone }}</span></div>
+  <div><b>{{ dup.name }}</b> · card <b>{{ dup.card }}</b>{% if not corporate %} · {{ dup.card_type }}{% endif %}<br><span class="text-muted small">{{ dup.phone }}</span></div>
   <div class="d-grid gap-2 d-sm-flex mt-2"><a class="btn btn-sm btn-outline-dark" href="{{ url_for('edit_guest', guest_id=dup.id) }}">Open {{ dup.name }}</a>
   <span class="small text-muted align-self-center">or change the phone number below and add again</span></div></div>
 {% endif %}
@@ -16,7 +16,7 @@
       <div class="mb-3"><label class="form-label" for="phone">Phone</label>
         <input required class="form-control" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="07XXXXXXXX or +2557XXXXXXXX" value="{{ form.phone if form else '' }}">
         <div class="form-text">Used to detect duplicates — enter the guest's main number.</div></div>
-      <div class="mb-3"><label class="form-label" for="card_type">Card type</label>
+      <div class="mb-3"{% if corporate %} hidden{% endif %}><label class="form-label" for="card_type">Card type</label>
         <select id="card_type" name="card_type" class="form-select" required>
           <option value="single" {{ 'selected' if form and form.card_type == 'single' }}>Single (1 person)</option><option value="double" {{ 'selected' if form and form.card_type == 'double' }}>Double (2 people)</option><option value="family" {{ 'selected' if form and form.card_type == 'family' }}>Family / Group</option></select></div>
       <div class="mb-3" id="gwrap" hidden><label class="form-label" for="group_size">Group size</label>
